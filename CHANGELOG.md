@@ -68,6 +68,11 @@ Thanks to **@ICeZer0** (audio enhancements, media replacement, marker editing, #
   written, replacing a target's existing effect of the same kind unless `replace: false`. Final Cut keeps a
   Custom LUT's chosen file as a Motion-encoded reference inside its `LUT` param, so a hand-written one
   imports as "Missing Custom LUT". Apply the LUT to one clip in Final Cut, export, and copy it to the rest.
+- **`edit.set_custom_lut`**: Final Cut's built-in Custom LUT effect on clips by `clip_path`, from a `.cube`.
+  The LUT param is Motion's encoding of an archived `"<md5>:<name>"` (8-byte length, `*`, binary plist,
+  base64 over `*-0-9A-Za-z`). The encoder reproduces a Final Cut 12 export byte for byte. Final Cut looks the
+  LUT up by that MD5 in its own LUT store, so a LUT it has never loaded shows as missing until it is chosen
+  once in any Custom LUT effect. Replaces an existing Custom LUT instead of stacking.
 
 ### Changed
 - **`split_clip`, `trim_clip` and `delete_clips` accept a `clip_path`** wherever they took a name. Final Cut

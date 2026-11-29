@@ -79,6 +79,20 @@ ACTION_SCHEMAS = {
             "output_path": _OUTPUT,
         },
     },
+    "set_custom_lut": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "clip_paths", "lut_path"],
+        "properties": {
+            "filepath": _FILE,
+            "clip_paths": {"type": "array", "minItems": 1, "maxItems": MAX_CLIPS, "items": _CLIP_PATH},
+            "lut_path": {"type": "string", "description": "The .cube file. Its MD5 is the id Final Cut looks the LUT up by."},
+            "name": {"type": "string", "description": "Name shown in Final Cut (default: the file name)."},
+            "input_space": {"type": "string", "enum": ["Rec. 709"], "default": "Rec. 709"},
+            "output_space": {"type": "string", "enum": ["Rec. 709"], "default": "Rec. 709"},
+            "mix": {"type": "number", "minimum": 0, "maximum": 1, "description": "Effect mix, 0..1 (default: Final Cut's, full)."},
+            "output_path": _OUTPUT,
+        },
+    },
     "replace_media": {
         "type": "object", "additionalProperties": False,
         "required": ["filepath", "clip_path", "src"],
@@ -104,6 +118,12 @@ _DESCRIPTIONS = {
     "copy_filters": (
         "Copy the video effects Final Cut wrote on one clip onto other clips, exactly as written: the way to "
         "spread an effect whose settings Final Cut encodes (a Custom LUT's file reference) across a timeline. "
+        "Writes a new file after available Apple DTD validation."
+    ),
+    "set_custom_lut": (
+        "Put Final Cut's built-in Custom LUT effect on clips by clip_path, encoded the way Final Cut writes it and "
+        "pointing at a .cube by its MD5. Final Cut resolves the LUT from its own LUT store: one it has never loaded "
+        "shows as missing until it is chosen once in any Custom LUT effect. Replaces an existing Custom LUT. "
         "Writes a new file after available Apple DTD validation."
     ),
     "replace_media": (
@@ -192,3 +212,22 @@ async def handle_copy_filters(arguments: dict) -> list:
     return await _write(arguments, "copy_filters", "_effects",
                         lambda modifier: clip_edits.copy_filters(modifier.root, arguments["from_clip_path"], targets,
                                                                  arguments.get("names"), arguments.get("replace", True)))
+
+
+async def handle_set_custom_lut(arguments: dict) -> list:
+    from fcpxml import custom_lut
+    targets = arguments.get("clip_paths")
+    if not isinstance(targets, list) or not 1 <= len(targets) <= MAX_CLIPS or not all(isinstance(p, str) for p in targets):
+        raise ValueError(f"clip_paths must list 1..{MAX_CLIPS} clip_path strings")
+    lut = arguments.get("lut_path")
+    if not isinstance(lut, str) or not lut or "\x00" in lut:
+        raise ValueError("lut_path must be a nonempty path without null bytes")
+    _common.tools.server_module()._enforce_read_roots(lut, "LUT path")
+    reference = custom_lut.lut_reference(lut, arguments.get("name"))
+    result = await _write(arguments, "set_custom_lut", "_lut", lambda modifier: {
+        "lut": reference,
+        "clips": clip_edits.set_custom_lut(modifier.root, targets, reference, arguments.get("input_space", "Rec. 709"),
+                                           arguments.get("output_space", "Rec. 709"), arguments.get("mix")),
+        "note": "Final Cut finds this LUT by its MD5 in its own LUT store. If it shows as missing, choose the .cube once "
+                "in any clip's Custom LUT effect; every clip with the same LUT then resolves."})
+    return result

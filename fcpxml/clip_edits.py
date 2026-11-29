@@ -383,3 +383,59 @@ def copy_filters(root: ET.Element, from_clip_path: str, to_clip_paths: List[str]
             index += 1
         report.append({"clip_path": p, "name": clip.get("name"), "effects": [f.get("name") for f in filters]})
     return report
+
+
+def set_custom_lut(root: ET.Element, clip_paths: List[str], reference: str,
+                   input_space: str = "Rec. 709", output_space: str = "Rec. 709",
+                   mix: Optional[float] = None) -> List[dict]:
+    """Put Final Cut's Custom LUT effect on each clip, pointing at *reference* ("<md5>:<name>").
+
+    An existing Custom LUT on a clip is replaced, never stacked.
+    """
+    from . import custom_lut as cl
+    for label, space in (("input", input_space), ("output", output_space)):
+        if space not in cl.COLOR_SPACES:
+            raise ValueError(f"{label} color space must be one of {', '.join(cl.COLOR_SPACES)}")
+    if mix is not None and (isinstance(mix, bool) or not isinstance(mix, (int, float)) or not 0 <= mix <= 1):
+        raise ValueError("mix must be between 0 and 1")
+    if len(set(clip_paths)) != len(clip_paths):
+        raise ValueError("clip_paths lists the same clip twice")
+    found, _ = paths(root)
+    targets = []
+    for p in clip_paths:
+        clip = found.get(p)
+        if clip is None or clip.tag not in _FILTER_CLIPS:
+            raise ValueError(f"No clip at {p}")
+        targets.append((p, clip))
+    resources = root.find("resources")
+    effect = next((e for e in resources.findall("effect") if e.get("uid") == cl.EFFECT_UID), None)
+    if effect is None:
+        taken = {e.get("id") for e in root.iter() if e.get("id")}
+        n = 1
+        while f"r_lut{n}" in taken:
+            n += 1
+        effect = ET.Element("effect", {"id": f"r_lut{n}", "name": cl.EFFECT_NAME, "uid": cl.EFFECT_UID})
+        first_media = next((i for i, c in enumerate(resources) if c.tag in ("asset", "media")), len(resources))
+        resources.insert(first_media, effect)
+    ref = effect.get("id")
+    value = cl.lut_param_value(reference)
+    config = cl.effect_config()
+    report = []
+    for p, clip in targets:
+        for old in [c for c in clip if c.tag == "filter-video" and c.get("ref") == ref]:
+            clip.remove(old)
+        lut = ET.Element("filter-video", {"ref": ref, "name": cl.EFFECT_NAME})
+        ET.SubElement(lut, "data", {"key": "effectConfig"}).text = config
+        ET.SubElement(lut, "param", {"name": "LUT", "key": "3", "value": value})
+        ET.SubElement(lut, "param", {"name": "Input", "key": "100/101", "value": cl.COLOR_SPACES[input_space]})
+        ET.SubElement(lut, "param", {"name": "Output", "key": "100/102", "value": cl.COLOR_SPACES[output_space]})
+        if mix is not None:
+            ET.SubElement(lut, "param", {"name": "Mix", "key": "99990", "value": f"{mix:g}"})
+        index = len(clip)
+        for i, child in enumerate(clip):
+            if child.tag in _AFTER_VIDEO_FILTERS:
+                index = i
+                break
+        clip.insert(index, lut)
+        report.append({"clip_path": p, "name": clip.get("name")})
+    return report
