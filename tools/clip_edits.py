@@ -65,6 +65,20 @@ ACTION_SCHEMAS = {
             "output_path": _OUTPUT,
         },
     },
+    "copy_filters": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "from_clip_path", "to_clip_paths"],
+        "properties": {
+            "filepath": _FILE,
+            "from_clip_path": {**_CLIP_PATH, "description": "The clip whose video effects Final Cut wrote (e.g. a Custom LUT applied in Final Cut)."},
+            "to_clip_paths": {"type": "array", "minItems": 1, "maxItems": MAX_CLIPS, "items": _CLIP_PATH},
+            "names": {"type": "array", "minItems": 1, "items": {"type": "string"},
+                      "description": "Effect names to copy, e.g. [\"Custom LUT\"]. Default: every video effect on the source."},
+            "replace": {"type": "boolean", "default": True,
+                        "description": "Replace a target's existing effect of the same kind instead of stacking a second."},
+            "output_path": _OUTPUT,
+        },
+    },
     "replace_media": {
         "type": "object", "additionalProperties": False,
         "required": ["filepath", "clip_path", "src"],
@@ -86,6 +100,11 @@ _DESCRIPTIONS = {
         "Rename, re-note or delete existing markers and chapter markers, chosen by their exact text "
         "(optionally only on one clip_path). Each edit must match exactly one marker unless all is true; "
         "all edits are checked before any is applied. Writes a new file after available Apple DTD validation."
+    ),
+    "copy_filters": (
+        "Copy the video effects Final Cut wrote on one clip onto other clips, exactly as written: the way to "
+        "spread an effect whose settings Final Cut encodes (a Custom LUT's file reference) across a timeline. "
+        "Writes a new file after available Apple DTD validation."
     ),
     "replace_media": (
         "Point one asset-clip at a new media file while keeping its place, length, in-point, speed, volume, fades, "
@@ -164,3 +183,12 @@ async def handle_edit_markers(arguments: dict) -> list:
         raise ValueError("edits must list 1..500 marker edits")
     return await _write(arguments, "edit_markers", "_markers",
                         lambda modifier: clip_edits.edit_markers(modifier.root, edits))
+
+
+async def handle_copy_filters(arguments: dict) -> list:
+    targets = arguments.get("to_clip_paths")
+    if not isinstance(targets, list) or not 1 <= len(targets) <= MAX_CLIPS or not all(isinstance(p, str) for p in targets):
+        raise ValueError(f"to_clip_paths must list 1..{MAX_CLIPS} clip_path strings")
+    return await _write(arguments, "copy_filters", "_effects",
+                        lambda modifier: clip_edits.copy_filters(modifier.root, arguments["from_clip_path"], targets,
+                                                                 arguments.get("names"), arguments.get("replace", True)))

@@ -221,3 +221,66 @@ async def test_edit_markers_over_mcp(project, tmp_path):
                                         "edits": [{"match": "LABEL: twin", "all": True, "delete": True}]})
     assert out.exists()
     assert [m.get("value") for m in ET.parse(out).getroot().iter("marker")] == ["LABEL: old words"]
+
+
+# ---- copy_filters -------------------------------------------------------
+
+LUT_XML = XML.replace(
+    '<asset id="r3"',
+    '<effect id="r9" name="Custom LUT" uid="FxPlug:14B39AEF-607D-42DF-98DD-DB3DD345E925"/>'
+    '<effect id="r8" name="Reverb" uid="FFAudioReverb"/><asset id="r3"').replace(
+    '<marker start="11s" duration="1001/30000s" value="LABEL: old words"/></asset-clip>',
+    '<marker start="11s" duration="1001/30000s" value="LABEL: old words"/>'
+    '<filter-video ref="r9" name="Custom LUT"><data key="effectConfig">ZW5jb2RlZA==</data>'
+    '<param name="LUT" key="3" value="b3BhcXVlIGZpbGUgcmVm"/><param name="Input" key="100/101" value="0 (Rec. 709)"/>'
+    '<param name="Output" key="100/102" value="0 (Rec. 709)"/></filter-video></asset-clip>').replace(
+    '<marker start="21s" duration="1001/30000s" value="LABEL: twin"/></asset-clip>',
+    '<marker start="21s" duration="1001/30000s" value="LABEL: twin"/><filter-audio ref="r8" name="Reverb"/></asset-clip>')
+
+
+def test_copy_filters_copies_final_cuts_element_exactly_and_before_audio_filters():
+    root = ET.fromstring(LUT_XML)
+    clip_edits.copy_filters(root, TALK_1, [TALK_2, CLONE])
+    source = clip_edits.resolve(root, TALK_1).find("filter-video")
+    for path in (TALK_2, CLONE):
+        clip = clip_edits.resolve(root, path, tags=("asset-clip",))
+        copied = clip.find("filter-video")
+        assert ET.tostring(copied) == ET.tostring(source)
+        tags = [c.tag for c in clip]
+        if "filter-audio" in tags:
+            assert tags.index("filter-video") < tags.index("filter-audio")
+
+
+def test_copy_filters_replaces_the_same_effect_instead_of_stacking():
+    root = ET.fromstring(LUT_XML)
+    clip_edits.copy_filters(root, TALK_1, [TALK_2])
+    clip_edits.copy_filters(root, TALK_1, [TALK_2])
+    assert len(clip_edits.resolve(root, TALK_2).findall("filter-video")) == 1
+    clip_edits.copy_filters(root, TALK_1, [TALK_2], replace=False)
+    assert len(clip_edits.resolve(root, TALK_2).findall("filter-video")) == 2
+
+
+@pytest.mark.parametrize("kwargs, message", [
+    (dict(from_clip_path=TALK_2, to_clip_paths=[CLONE]), "has no video effect"),
+    (dict(from_clip_path=TALK_1, to_clip_paths=[CLONE], names=["Blur"]), "named Blur"),
+    (dict(from_clip_path=TALK_1, to_clip_paths=[TALK_1]), "is the source clip"),
+    (dict(from_clip_path=TALK_1, to_clip_paths=[CLONE, CLONE]), "twice"),
+])
+def test_copy_filters_refuses_before_changing_anything(kwargs, message):
+    root = ET.fromstring(LUT_XML)
+    with pytest.raises(ValueError, match=message):
+        clip_edits.copy_filters(root, **kwargs)
+    assert clip_edits.resolve(root, CLONE, tags=("asset-clip",)).find("filter-video") is None
+
+
+async def test_copy_filters_over_mcp(project, tmp_path):
+    project.write_text(LUT_XML)
+    out = tmp_path / "lut.fcpxml"
+    text = await call("edit", "copy_filters", {"filepath": str(project), "from_clip_path": TALK_1,
+                                               "to_clip_paths": [TALK_2, CLONE], "names": ["Custom LUT"],
+                                               "output_path": str(out)})
+    assert out.exists(), text
+    clips = spine(out)
+    assert all(c.find("filter-video[@name='Custom LUT']") is not None for c in clips)
+    if HAS_DTD:
+        assert '"apple_dtd": "passed"' in text

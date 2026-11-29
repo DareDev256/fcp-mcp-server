@@ -324,3 +324,62 @@ def edit_markers(root: ET.Element, edits: List[dict]) -> List[dict]:
         report.append({"match": edit["match"], "markers": len(hits),
                         "action": "deleted" if edit.get("delete") else "changed"})
     return report
+
+
+_VIDEO_FILTERS = ("filter-video", "filter-video-mask")
+# Children allowed AFTER the video filters, per clip kind (Apple DTD 1.10-1.14).
+_AFTER_VIDEO_FILTERS = ("filter-audio", "metadata")
+_FILTER_CLIPS = ("asset-clip", "clip", "ref-clip", "sync-clip", "mc-clip", "video")
+
+
+def copy_filters(root: ET.Element, from_clip_path: str, to_clip_paths: List[str],
+                 names: Optional[List[str]] = None, replace: bool = True) -> List[dict]:
+    """Copy video effects Final Cut wrote on one clip onto other clips.
+
+    Effects such as Custom LUT keep their settings in opaque, Final Cut-encoded
+    params (the chosen LUT file is a Motion-encoded reference): writing one by
+    hand imports as "Missing Custom LUT". Copying the element Final Cut wrote is
+    exact. *names* picks effects by their name attribute (default: every video
+    effect on the source). With *replace*, a target's existing effect with the
+    same effect ref is replaced instead of stacked.
+    """
+    found, _ = paths(root)
+    source = found.get(from_clip_path)
+    if source is None or source.tag not in _FILTER_CLIPS:
+        raise ValueError(f"No clip at from_clip_path {from_clip_path}")
+    filters = [f for f in source if f.tag in _VIDEO_FILTERS and (names is None or f.get("name") in names)]
+    if not filters:
+        raise ValueError(f"{from_clip_path} has no video effect" + (f" named {', '.join(names)}" if names else ""))
+    if names:
+        missing = set(names) - {f.get("name") for f in filters}
+        if missing:
+            raise ValueError(f"{from_clip_path} has no video effect named {', '.join(sorted(missing))}")
+    if len(set(to_clip_paths)) != len(to_clip_paths):
+        raise ValueError("to_clip_paths lists the same clip twice")
+    targets = []
+    for p in to_clip_paths:
+        clip = found.get(p)
+        if clip is None or clip.tag not in _FILTER_CLIPS:
+            raise ValueError(f"No clip at {p}")
+        if clip is source:
+            raise ValueError(f"{p} is the source clip")
+        targets.append((p, clip))
+    import copy
+    report = []
+    for p, clip in targets:
+        refs = {f.get("ref") for f in filters}
+        if replace:
+            for old in [c for c in clip if c.tag in _VIDEO_FILTERS and c.get("ref") in refs]:
+                clip.remove(old)
+        index = len(clip)
+        for i, child in enumerate(clip):
+            if child.tag in _AFTER_VIDEO_FILTERS:
+                index = i
+                break
+        for f in filters:
+            twin = copy.deepcopy(f)
+            twin.tail = None
+            clip.insert(index, twin)
+            index += 1
+        report.append({"clip_path": p, "name": clip.get("name"), "effects": [f.get("name") for f in filters]})
+    return report

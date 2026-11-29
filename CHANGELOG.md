@@ -64,6 +64,11 @@ Thanks to **@ICeZer0** (audio enhancements, media replacement, marker editing, #
   optionally on one `clip_path`. A text that matches several needs `all: true`. Every edit is checked
   before any is applied.
 
+- **`edit.copy_filters`**: copy the video effects Final Cut wrote on one clip onto other clips, exactly as
+  written, replacing a target's existing effect of the same kind unless `replace: false`. Final Cut keeps a
+  Custom LUT's chosen file as a Motion-encoded reference inside its `LUT` param, so a hand-written one
+  imports as "Missing Custom LUT". Apply the LUT to one clip in Final Cut, export, and copy it to the rest.
+
 ### Changed
 - **`split_clip`, `trim_clip` and `delete_clips` accept a `clip_path`** wherever they took a name. Final Cut
   names every bladed piece the same, and a name reaches only the last piece (split, trim) or the first
