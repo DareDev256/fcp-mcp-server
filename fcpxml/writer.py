@@ -1746,6 +1746,14 @@ class FCPXMLModifier:
         method so the error message stays consistent and future
         enhancements (fuzzy matching, suggestions) only need one site.
         """
+        if isinstance(clip_id, str) and clip_id.startswith('/fcpxml['):
+            # An exact clip_path (inspect.list_keyframes) picks ONE clip even
+            # when Final Cut gave every bladed piece the same name.
+            from .clip_edits import paths
+            clip = paths(self.root)[0].get(clip_id)
+            if clip is None:
+                raise ValueError(f"No clip at clip_path {clip_id}")
+            return clip
         clip = self.clips.get(clip_id)
         if clip is None:
             raise ValueError(f"Clip not found: {clip_id}")
@@ -3035,12 +3043,18 @@ class FCPXMLModifier:
         """
         spine = self._get_spine()
         deleted: List[str] = []
+        # clip_paths are resolved before anything moves: deleting one shifts
+        # the [n] index of every later sibling.
+        by_path = {cid: self._require_clip(cid) for cid in clip_ids
+                   if isinstance(cid, str) and cid.startswith('/fcpxml[')}
 
         for clip_id in clip_ids:
             # Walk spine directly to find the first clip matching this name,
             # avoiding the last-one-wins problem in self.clips.
-            target = None
-            for _spine_idx, spine_clip in self._iter_spine_clips():
+            target = by_path.get(clip_id)
+            if target is not None and target not in list(spine):
+                raise ValueError(f"{clip_id} is not on the primary storyline")
+            for _spine_idx, spine_clip in (() if target is not None else self._iter_spine_clips()):
                 name = spine_clip.get('id') or spine_clip.get('name') or ''
                 if name == clip_id:
                     target = spine_clip

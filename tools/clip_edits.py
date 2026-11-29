@@ -1,0 +1,166 @@
+"""edit.set_audio_enhancements and edit.replace_media: clip_path-addressed writes.
+
+Both publish like the keyframe actions: one save to a staging folder, Apple
+DTD validation when Final Cut's DTDs are installed, then an exclusive publish
+to a new path under the input's folder.
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+from mcp.types import Tool
+
+from fcpxml import clip_edits
+from fcpxml.words import noun
+from tools import _common
+from tools import keyframes as _kf
+
+MAX_CLIPS = 500
+_FILE = {"type": "string", "description": "Input FCPXML or .fcpxmld bundle."}
+_OUTPUT = {"type": "string",
+           "description": "New output under the source directory; existing paths are refused. Defaults to a numbered sibling."}
+_CLIP_PATH = {"type": "string",
+              "description": "Exact clip_path from inspect.list_keyframes (unique even when clip names repeat)."}
+_FRACTION = {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+
+ACTION_SCHEMAS = {
+    "set_audio_enhancements": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "clip_paths"],
+        "properties": {
+            "filepath": _FILE,
+            "clip_paths": {"type": "array", "minItems": 1, "maxItems": MAX_CLIPS, "items": _CLIP_PATH,
+                           "description": "asset-clip or clip paths to change; all are checked before any is written."},
+            "voice_isolation": {**_FRACTION, "description": "Voice Isolation amount, 0..1 (0.35 = 35%). null removes it."},
+            "loudness": {"type": ["object", "null"], "additionalProperties": False,
+                         "required": ["amount", "uniformity"],
+                         "properties": {"amount": {"type": "number", "minimum": 0, "maximum": 1},
+                                        "uniformity": {"type": "number", "minimum": 0, "maximum": 1}},
+                         "description": "Loudness enhancement, each 0..1. null removes it."},
+            "noise_reduction": {**_FRACTION, "description": "Noise Removal amount, 0..1. null removes it."},
+            "hum_reduction": {"type": ["integer", "null"], "enum": [50, 60, None],
+                              "description": "Hum Removal at 50 or 60 Hz. null removes it."},
+            "eq": {"type": ["string", "null"], "enum": [*clip_edits.EQ_MODES, None],
+                   "description": "Equalization preset, e.g. voice_enhance. null removes it."},
+            "output_path": _OUTPUT,
+        },
+    },
+    "edit_markers": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "edits"],
+        "properties": {
+            "filepath": _FILE,
+            "edits": {"type": "array", "minItems": 1, "maxItems": 500, "items": {
+                "type": "object", "additionalProperties": False, "required": ["match"],
+                "properties": {
+                    "match": {"type": "string", "description": "The marker's exact current text."},
+                    "clip_path": {**_CLIP_PATH, "description": "Only look at markers on this clip."},
+                    "value": {"type": "string", "description": "New marker text."},
+                    "note": {"type": "string", "description": "New note; empty string removes it."},
+                    "delete": {"type": "boolean", "description": "Delete the marker instead."},
+                    "all": {"type": "boolean", "description": "Apply to every marker with this text (else exactly one must match)."},
+                }}},
+            "output_path": _OUTPUT,
+        },
+    },
+    "replace_media": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "clip_path", "src"],
+        "properties": {
+            "filepath": _FILE,
+            "clip_path": _CLIP_PATH,
+            "src": {"type": "string", "description": "The new media file. It gets its own asset and probed format."},
+            "output_path": _OUTPUT,
+        },
+    },
+}
+_DESCRIPTIONS = {
+    "set_audio_enhancements": (
+        "Set Final Cut's audio enhancements (Voice Isolation, Loudness, Noise Removal, Hum Removal, EQ preset) "
+        "on clips chosen by clip_path, written as <audio-channel-source> children the way Final Cut exports them. "
+        "Omit a key to leave it, pass null to remove it. Writes a new file after available Apple DTD validation."
+    ),
+    "edit_markers": (
+        "Rename, re-note or delete existing markers and chapter markers, chosen by their exact text "
+        "(optionally only on one clip_path). Each edit must match exactly one marker unless all is true; "
+        "all edits are checked before any is applied. Writes a new file after available Apple DTD validation."
+    ),
+    "replace_media": (
+        "Point one asset-clip at a new media file while keeping its place, length, in-point, speed, volume, fades, "
+        "markers and connected clips. The file gets a new asset with its own probed format, so a 4K render replacing "
+        "a 1080p one is 4K to Final Cut (relink_media keeps the old asset, and Final Cut keeps the old file). "
+        "Refuses a file shorter than what the clip reads. Writes a new file after available Apple DTD validation."
+    ),
+}
+
+
+def tool_schemas() -> list[Tool]:
+    return [Tool(name=name, description=_DESCRIPTIONS[name], inputSchema=schema)
+            for name, schema in ACTION_SCHEMAS.items()]
+
+
+def group_schema_extensions(actions: list[str]) -> dict:
+    """Nothing: the advertised schema has a budget that only moves down
+    (tests/test_schema_budget.py). The group lists these actions by name;
+    their arguments are checked on call and spelled out in the flat schemas."""
+    return {}
+
+
+def _full_group_schema_extensions(actions: list[str]) -> dict:
+    clauses = [{
+        "if": {"properties": {"action": {"const": action}}, "required": ["action"]},
+        "then": {"properties": {"args": schema}, "required": ["args"]},
+    } for action, schema in ACTION_SCHEMAS.items() if action in actions]
+    return {"allOf": clauses} if clauses else {}
+
+
+def _check(arguments: dict, action: str) -> None:
+    schema = ACTION_SCHEMAS[action]
+    if not isinstance(arguments, dict):
+        raise ValueError("Arguments must be an object")
+    unknown = set(arguments) - set(schema["properties"])
+    if unknown:
+        raise ValueError(f"Unknown {noun(len(unknown), 'argument')}: {', '.join(sorted(unknown))}")
+    for key in schema["required"]:
+        if key not in arguments:
+            raise KeyError(key)
+
+
+async def _write(arguments: dict, action: str, suffix: str, work) -> list:
+    _check(arguments, action)
+    filepath, editor = _kf._editor({"filepath": arguments["filepath"]})
+    result = work(editor.modifier)
+    output = _kf._output_path(filepath, arguments.get("output_path"), suffix=suffix)
+    validation = _kf._publish(SimpleNamespace(modifier=editor.modifier), filepath, output)
+    return _common.text_result(json.dumps({"output_path": str(output), "result": result, "validation": validation},
+                                          ensure_ascii=False, allow_nan=False))
+
+
+async def handle_set_audio_enhancements(arguments: dict) -> list:
+    spec = {k: arguments[k] for k in ("voice_isolation", "loudness", "noise_reduction", "hum_reduction", "eq")
+            if k in arguments}
+    paths = arguments.get("clip_paths")
+    if not isinstance(paths, list) or not 1 <= len(paths) <= MAX_CLIPS or not all(isinstance(p, str) for p in paths):
+        raise ValueError(f"clip_paths must list 1..{MAX_CLIPS} clip_path strings")
+    return await _write(arguments, "set_audio_enhancements", "_audio",
+                        lambda modifier: clip_edits.set_audio_enhancements(modifier.root, paths, spec))
+
+
+async def handle_replace_media(arguments: dict) -> list:
+    src = arguments.get("src")
+    if not isinstance(src, str) or not src or "\x00" in src:
+        raise ValueError("src must be a nonempty path without null bytes")
+    # Same sandbox as every read: media outside FCP_PROJECTS_DIRS is refused when it is set.
+    _common.tools.server_module()._enforce_read_roots(src, "Media path")
+    return await _write(arguments, "replace_media", "_replaced",
+                        lambda modifier: clip_edits.replace_media(modifier, arguments["clip_path"], arguments["src"]))
+
+
+async def handle_edit_markers(arguments: dict) -> list:
+    edits = arguments.get("edits")
+    if not isinstance(edits, list) or not 1 <= len(edits) <= 500:
+        raise ValueError("edits must list 1..500 marker edits")
+    return await _write(arguments, "edit_markers", "_markers",
+                        lambda modifier: clip_edits.edit_markers(modifier.root, edits))

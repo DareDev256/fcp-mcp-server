@@ -1359,7 +1359,7 @@ def _legacy_tool_list() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "filepath": {"type": "string"},
-                    "clip_id": {"type": "string", "description": "Clip name or ID"},
+                    "clip_id": {"type": "string", "description": "Name, ID or clip_path"},
                     "trim_start": {"type": "string", "description": "New in-point or delta (+1s, -10f)"},
                     "trim_end": {"type": "string", "description": "New out-point or delta"},
                     "ripple": {"type": "boolean", "default": True, "description": "Shift subsequent clips"},
@@ -1421,7 +1421,7 @@ def _legacy_tool_list() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "filepath": {"type": "string"},
-                    "clip_ids": {"type": "array", "items": {"type": "string"}},
+                    "clip_ids": {"type": "array", "items": {"type": "string"}, "description": "Names or clip_paths"},
                     "ripple": {"type": "boolean", "default": True, "description": "Close gaps after deletion"},
                     "output_path": {"type": "string"}
                 },
@@ -1435,7 +1435,7 @@ def _legacy_tool_list() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "filepath": {"type": "string"},
-                    "clip_id": {"type": "string"},
+                    "clip_id": {"type": "string", "description": "Name or clip_path"},
                     "split_points": {"type": "array", "items": {"type": "string"}, "description": "Timecodes to split at"},
                     "output_path": {"type": "string"}
                 },
@@ -2084,7 +2084,7 @@ def _legacy_tool_list() -> list[Tool]:
                 },
             }
         ),
-    ] + _keyframe_tools.tool_schemas() + _retime_tools.tool_schemas()
+    ] + _keyframe_tools.tool_schemas() + _retime_tools.tool_schemas() + _clip_edit_tools.tool_schemas()
 
 
 def _legacy_tools_enabled() -> bool:
@@ -4170,8 +4170,14 @@ async def handle_reformat_timeline(arguments: dict) -> Sequence[TextContent]:
 # detect_beats and transcribe stay imported at the top of this file:
 # tools/media.py reaches them as srv.X so the tests' monkeypatches on this
 # module still take effect.
+from tools import clip_edits as _clip_edit_tools  # noqa: E402
 from tools import keyframes as _keyframe_tools  # noqa: E402
 from tools import retime as _retime_tools  # noqa: E402
+from tools.clip_edits import (  # noqa: E402
+    handle_edit_markers,
+    handle_replace_media,
+    handle_set_audio_enhancements,
+)
 from tools.keyframes import (  # noqa: E402
     handle_batch_keyframes,
     handle_delete_keyframes,
@@ -4416,6 +4422,9 @@ TOOL_HANDLERS = {
     "reset_speed": handle_reset_speed,
     "list_keyframes": handle_list_keyframes,
     "set_keyframes": handle_set_keyframes,
+    "set_audio_enhancements": handle_set_audio_enhancements,
+    "replace_media": handle_replace_media,
+    "edit_markers": handle_edit_markers,
     "set_animation_curve": handle_set_animation_curve,
     "delete_keyframes": handle_delete_keyframes,
     "batch_keyframes": handle_batch_keyframes,
@@ -4542,8 +4551,8 @@ TOOL_GROUPS: dict[str, dict] = {
     "edit": {
         "description": (
             "Change clips on the timeline: insert, delete, trim, split, reorder, "
-            "retime, remove silence, and attach audio, B-roll or transitions. "
-            "Writes a new file."
+            "retime, remove silence, voice isolation and EQ, replace media, "
+            "and attach audio, B-roll or transitions. Writes a new file."
         ),
         "actions": [
             "insert_clip", "delete_clips", "trim_clip", "split_clip",
@@ -4551,17 +4560,18 @@ TOOL_GROUPS: dict[str, dict] = {
             "add_audio", "add_connected_clip", "assign_role", "fill_gaps",
             "fix_flash_frames", "remove_silence_candidates", "remove_media_silence",
             "set_keyframes", "delete_keyframes", "batch_keyframes", "set_animation_curve",
-            "set_speed_curve", "reset_speed",
+            "set_speed_curve", "reset_speed", "set_audio_enhancements", "replace_media",
         ],
     },
     "mark": {
         "description": (
-            "Add or import markers and chapters, including from SRT/VTT "
-            "subtitles, transcripts, and beat analysis."
+            "Add, import, edit or delete markers and chapters, including from "
+            "SRT/VTT subtitles, transcripts, and beat analysis."
         ),
         "actions": [
             "add_marker", "batch_add_markers", "import_srt_markers",
             "import_transcript_markers", "import_beat_markers", "snap_to_beats",
+            "edit_markers",
         ],
     },
     "generate": {
@@ -4701,7 +4711,7 @@ async def handle_group(group: str, arguments: dict) -> list[TextContent]:
 
 
 def _animation_schema_extensions(actions: list[str]) -> dict:
-    clauses = [clause for module in (_keyframe_tools, _retime_tools)
+    clauses = [clause for module in (_keyframe_tools, _retime_tools, _clip_edit_tools)
                for clause in module.group_schema_extensions(actions).get("allOf", [])]
     return {"allOf": clauses} if clauses else {}
 
