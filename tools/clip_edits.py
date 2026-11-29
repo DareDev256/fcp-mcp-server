@@ -85,7 +85,9 @@ ACTION_SCHEMAS = {
         "properties": {
             "filepath": _FILE,
             "clip_paths": {"type": "array", "minItems": 1, "maxItems": MAX_CLIPS, "items": _CLIP_PATH},
-            "lut_path": {"type": "string", "description": "The .cube file. Its MD5 is the id Final Cut looks the LUT up by."},
+            "lut_path": {"type": "string", "description": "The .cube file."},
+            "lut_id": {"type": "string", "pattern": "^[0-9a-f]{32}$",
+                       "description": "Final Cut's id for this LUT, read from an export. Default: the id Final Cut already wrote for a LUT of this name in the timeline, else a placeholder (shows Offline until chosen once)."},
             "name": {"type": "string", "description": "Name shown in Final Cut (default: the file name)."},
             "input_space": {"type": "string", "enum": ["Rec. 709"], "default": "Rec. 709"},
             "output_space": {"type": "string", "enum": ["Rec. 709"], "default": "Rec. 709"},
@@ -121,9 +123,10 @@ _DESCRIPTIONS = {
         "Writes a new file after available Apple DTD validation."
     ),
     "set_custom_lut": (
-        "Put Final Cut's built-in Custom LUT effect on clips by clip_path, encoded the way Final Cut writes it and "
-        "pointing at a .cube by its MD5. Final Cut resolves the LUT from its own LUT store: one it has never loaded "
-        "shows as missing until it is chosen once in any Custom LUT effect. Replaces an existing Custom LUT. "
+        "Put Final Cut's built-in Custom LUT effect on clips by clip_path, encoded the way Final Cut writes it. "
+        "Final Cut resolves a LUT by its own id (not the file's MD5): the id it already wrote for a LUT of this name "
+        "in the timeline is reused, or pass lut_id. A LUT Final Cut never loaded gets a placeholder and shows Offline "
+        "until chosen once; export and run again. Replaces an existing Custom LUT. "
         "Writes a new file after available Apple DTD validation."
     ),
     "replace_media": (
@@ -223,11 +226,19 @@ async def handle_set_custom_lut(arguments: dict) -> list:
     if not isinstance(lut, str) or not lut or "\x00" in lut:
         raise ValueError("lut_path must be a nonempty path without null bytes")
     _common.tools.server_module()._enforce_read_roots(lut, "LUT path")
-    reference = custom_lut.lut_reference(lut, arguments.get("name"))
+    placeholder = custom_lut.lut_reference(lut, arguments.get("name"))
+    md5, _, name = placeholder.partition(":")
+    srv = _common.tools.server_module()
+    known = custom_lut.known_lut_ids(srv.FCPXMLModifier(srv._validate_filepath(arguments["filepath"], (".fcpxml", ".fcpxmld"))).root)
+    lut_id = arguments.get("lut_id") or known.get(name) or md5
+    source = "given" if arguments.get("lut_id") else "final_cut" if known.get(name) and known[name] != md5 else "placeholder"
+    reference = f"{lut_id}:{name}"
     result = await _write(arguments, "set_custom_lut", "_lut", lambda modifier: {
         "lut": reference,
         "clips": clip_edits.set_custom_lut(modifier.root, targets, reference, arguments.get("input_space", "Rec. 709"),
                                            arguments.get("output_space", "Rec. 709"), arguments.get("mix")),
-        "note": "Final Cut finds this LUT by its MD5 in its own LUT store. If it shows as missing, choose the .cube once "
-                "in any clip's Custom LUT effect; every clip with the same LUT then resolves."})
+        "id_source": source,
+        "note": ("Final Cut's own id for this LUT: it resolves on import." if source != "placeholder" else
+                 "Placeholder id: Final Cut shows this LUT Offline. Choose the .cube once in any clip's Custom LUT, "
+                 "export, and run set_custom_lut again on that export to give every clip Final Cut's id.")})
     return result

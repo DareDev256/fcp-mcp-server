@@ -8,10 +8,14 @@ NSKeyedArchiver binary plist, framed and encoded like this:
     8-byte big-endian length + b"*" + bplist, zero-padded to a multiple of 3 bytes,
     then base64 with the alphabet  * - 0-9 A-Z a-z  and no padding characters.
 
-``<md5>`` is the id of the LUT in Final Cut's own LUT repository, which hashes
-the LUT's contents; Final Cut resolves the reference there, so a LUT it has
-never loaded shows as missing until it is chosen once in any Custom LUT
-effect (every clip carrying the same id then resolves). The encoder here
+``<md5>`` is the id of the LUT in Final Cut's own LUT repository. Final Cut
+computes it itself, and it is NOT the MD5 of the file's bytes (verified on
+Final Cut 12: a .cube with file MD5 97f8b346... was registered as c8adacad...).
+So the id Final Cut wrote is the one to use: :func:`known_lut_ids` reads the
+ids already in a timeline, and a LUT is written with the id Final Cut gave a
+LUT of the same name. A LUT Final Cut has never loaded gets the file's MD5 as
+a placeholder and shows as "Offline" until it is chosen once in Final Cut;
+export after that and write it again to pick up Final Cut's id. The encoder here
 reproduces a Final Cut 12 export byte for byte (tests/test_custom_lut.py).
 """
 
@@ -172,3 +176,25 @@ def lut_reference(path: str, name: str | None = None) -> str:
     if ":" in label:
         raise ValueError("A LUT name cannot contain ':'")
     return f"{hashlib.md5(data).hexdigest()}:{label}"
+
+
+def known_lut_ids(root) -> dict:
+    """{name: id} for every Custom LUT already in the timeline, as Final Cut wrote it.
+
+    When one name carries several ids (a placeholder written by a tool plus the
+    one Final Cut gave the LUT when it was chosen), the least common id wins:
+    the placeholders are the bulk, Final Cut's is the clip someone fixed by hand.
+    A name that has only one id is returned with it whether or not it resolves.
+    """
+    from collections import Counter
+    seen: dict = {}
+    for effect in root.iter("filter-video"):
+        param = effect.find("param[@key='3']")
+        if param is None or effect.get("name") != EFFECT_NAME:
+            continue
+        try:
+            ident, _, name = lut_reference_from_param(param.get("value")).partition(":")
+        except Exception:
+            continue
+        seen.setdefault(name, Counter())[ident] += 1
+    return {name: min(ids, key=lambda i: (ids[i], i)) for name, ids in seen.items()}

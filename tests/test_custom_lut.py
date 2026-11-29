@@ -38,7 +38,7 @@ def test_the_reference_reads_back():
     assert custom_lut.lut_reference_from_param(value) == "0123456789abcdef0123456789abcdef:secondary-main"
 
 
-def test_reference_is_the_md5_of_the_file(tmp_path):
+def test_placeholder_reference_is_the_md5_of_the_file(tmp_path):
     import hashlib
     path = tmp_path / "look.cube"
     path.write_text(CUBE)
@@ -85,3 +85,41 @@ async def test_set_custom_lut_refuses_a_lut_outside_the_sandbox(tmp_path, monkey
     text = await call("edit", "set_custom_lut", {"filepath": str(project), "clip_paths": [TALK_1],
                                                  "lut_path": "/etc/hosts"})
     assert "escapes the allowed roots" in text
+
+
+def test_known_ids_prefer_the_one_final_cut_wrote_over_placeholders():
+    root = ET.fromstring(XML)
+    clip_edits.set_custom_lut(root, [TALK_1, TALK_2], "a" * 32 + ":look")
+    clip_edits.set_custom_lut(root, [CLONE], "c" * 32 + ":look")  # the clip fixed in Final Cut
+    assert custom_lut.known_lut_ids(root) == {"look": "c" * 32}
+
+
+async def test_set_custom_lut_reuses_final_cuts_id_from_the_timeline(tmp_path, monkeypatch):
+    import hashlib
+    lut = tmp_path / "look.cube"
+    lut.write_text(CUBE)
+    md5 = hashlib.md5(CUBE.encode()).hexdigest()
+    root = ET.fromstring(XML)
+    clip_edits.set_custom_lut(root, [TALK_1, TALK_2], f"{md5}:look")
+    clip_edits.set_custom_lut(root, [CLONE], "c" * 32 + ":look")
+    project = tmp_path / "input.fcpxml"
+    project.write_text(ET.tostring(root, encoding="unicode"))
+    monkeypatch.setattr(server, "READ_ROOTS", [str(tmp_path)])
+    out = tmp_path / "fixed.fcpxml"
+    text = await call("edit", "set_custom_lut", {"filepath": str(project), "clip_paths": [TALK_1, TALK_2],
+                                                 "lut_path": str(lut), "output_path": str(out)})
+    assert '"id_source": "final_cut"' in text, text
+    ids = {custom_lut.lut_reference_from_param(p.get("value")) for p in ET.parse(out).getroot().iter("param") if p.get("key") == "3"}
+    assert ids == {"c" * 32 + ":look"}
+
+
+async def test_set_custom_lut_takes_an_explicit_id(tmp_path, monkeypatch):
+    lut = tmp_path / "look.cube"
+    lut.write_text(CUBE)
+    project = tmp_path / "input.fcpxml"
+    project.write_text(XML)
+    monkeypatch.setattr(server, "READ_ROOTS", [str(tmp_path)])
+    out = tmp_path / "given.fcpxml"
+    text = await call("edit", "set_custom_lut", {"filepath": str(project), "clip_paths": [TALK_1], "lut_path": str(lut),
+                                                 "lut_id": "d" * 32, "output_path": str(out)})
+    assert '"id_source": "given"' in text, text
