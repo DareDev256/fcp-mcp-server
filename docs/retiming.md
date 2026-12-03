@@ -69,7 +69,11 @@ timed structures are refused. `ripple: false` requires unchanged duration.
 The same native time map retimes the enabled audio/video components.
 `preserve_pitch` explicitly writes FCP's audio pitch-preservation flag.
 `frame_sampling` selects `floor`, `nearest-neighbor`, `frame-blending`,
-`optical-flow-classic`, or `optical-flow`; processing occurs inside FCP.
+`optical-flow-classic`, `optical-flow`, `optical-flow-frc` (FCPXML 1.12 or
+later) or `vsa-motion-blur` (FCPXML 1.15); processing occurs inside FCP. Omit
+it and a clip that is already retimed keeps its own choice; a clip that is not
+gets `floor`. `reset_speed` removes the time map and reports what it carried as
+`removed_frame_sampling`, so you can pass it back.
 No proxy render is claimed to verify variable speed or pitch quality.
 
 ## Existing animation and clock semantics

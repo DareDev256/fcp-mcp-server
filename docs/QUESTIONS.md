@@ -20,11 +20,13 @@ refused with a reason.
 
 One real round trip passed on 2026-12-03 with 0.37.1, on a generated test clip:
 Final Cut 13.0 exported the XML, a marker was added and a clip's speed changed,
-and Final Cut imported the result and exported it again with both intact. One
-limit showed up: a speed change writes its own frame sampling (Normal unless you
-ask otherwise) and cannot yet write the new `vsa-motion-blur` or
-`optical-flow-frc` modes, so a clip using one loses that choice. Camera footage
-has **not** been checked yet.
+and Final Cut imported the result and exported it again with both intact.
+
+From 0.37.2 a new speed keeps the frame sampling a retimed clip already had.
+`frame-blending` and `optical-flow` came back unchanged from Final Cut 13.0. The
+new `vsa-motion-blur` mode is written to the file, but in one test at 150% Final
+Cut exported the clip as `nearest-neighbor`, so check Video Quality after you
+import. Camera footage has **not** been checked yet.
 
 ## Does it work on my multicam project?
 

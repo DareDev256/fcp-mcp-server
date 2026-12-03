@@ -4,7 +4,7 @@ from pathlib import Path
 
 from mcp.types import Tool
 
-from fcpxml.retime import RetimeEditor
+from fcpxml.retime import FRAME_SAMPLING, RetimeEditor
 from tools import _common
 from tools.keyframes import (
     _CLIP,
@@ -38,8 +38,8 @@ ACTION_SCHEMAS = {
         "ripple": _RIPPLE,
         "preserve_pitch": {"type": "boolean", "default": True,
                            "description": "Write FCP native preservesPitch for retimed audio."},
-        "frame_sampling": {"type": "string", "enum": ["floor", "nearest-neighbor", "frame-blending", "optical-flow-classic", "optical-flow"],
-                           "default": "floor", "description": "FCP frame sampling mode; optical flow is evaluated by FCP, not this server."},
+        "frame_sampling": {"type": "string", "enum": list(FRAME_SAMPLING),
+                           "description": "FCP frame sampling. Omit to keep the clip's own (floor if none). optical-flow-frc needs FCPXML 1.12, vsa-motion-blur 1.15."},
     }, ["filepath", "clip_path", "speed_keyframes"]),
     "reset_speed": _schema({"filepath": _FILE, "clip_path": _CLIP,
                             "output_path": _OUTPUT, "ripple": _RIPPLE}, ["filepath", "clip_path"]),
@@ -47,7 +47,7 @@ ACTION_SCHEMAS = {
 _DESCRIPTIONS = {
     "list_speed_points": "Read native speed/time maps, exact rational source positions, and unsupported reasons using unique clip paths. No writes.",
     "set_speed_curve": "Set forward speed control points on an ordinary primary-storyline clip. Holds and linear speed ramps (integrated at every project frame, max 10000 map points). Existing intrinsic animations retain clip-relative timing; shorter durations can hide retained keys. Writes a new DTD-checked file; verify playback in FCP.",
-    "reset_speed": "Restore 1x over the current source range, snapping each endpoint to the nearest source frame and reporting exact adjustments. Ripple following clips; preserve clip-relative intrinsic animation timing. This removes retiming; it is not undo of an earlier source trim.",
+    "reset_speed": "Restore 1x over the current source range, snapping each endpoint to the nearest source frame and reporting exact adjustments. Ripple following clips; preserve clip-relative intrinsic animation timing. This removes retiming; it is not undo of an earlier source trim. To retime again with the same frame sampling, pass back removed_frame_sampling.",
 }
 
 
@@ -85,7 +85,7 @@ async def _write(arguments: dict, action: str) -> list:
             arguments["clip_path"], arguments["speed_keyframes"],
             ripple=arguments.get("ripple", True),
             preserve_pitch=arguments.get("preserve_pitch", True),
-            frame_sampling=arguments.get("frame_sampling", "floor"),
+            frame_sampling=arguments.get("frame_sampling"),
         )
     else:
         result = editor.reset_speed(arguments["clip_path"], ripple=arguments.get("ripple", True))
