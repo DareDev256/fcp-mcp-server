@@ -10,7 +10,9 @@ Reads and writes FCPXML, no&nbsp;plugin,&nbsp;no&nbsp;patch
 [![tests](https://img.shields.io/github/actions/workflow/status/DareDev256/fcp-mcp-server/test.yml?branch=main&label=tests&color=33EBFF&labelColor=000000)](https://github.com/DareDev256/fcp-mcp-server/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/static/v1?label=license&message=MIT&color=33EBFF&labelColor=000000)](LICENSE)
 
-Python 3.10+ · Final Cut Pro for Mac 10.4 to 12.4 ([compatibility](#compatibility))
+Python 3.10+ · Final Cut Pro for Mac 10.4 to 12.4 ([compatibility](#compatibility), 13.0 partly checked) · [Questions editors ask](docs/QUESTIONS.md)
+
+日本語・中文: 日本語と中国語の短い合成音声は、ローカルのWhisperで文字起こしできました (2026-12-03)。ドキュメントは英語です。中文短句(合成语音)可在本机用 Whisper 转写;文档目前为英文,欢迎用中文提 issue。
 
 ```bash
 claude mcp add fcpxml -e FCP_PROJECTS_DIR=~/Movies -- uvx fcp-mcp-server
@@ -362,7 +364,7 @@ runs on a managed Mac and survives an FCP update.
 
 ## How It Compares
 
-Three projects have connected AI agents to Final Cut Pro. They make different trade-offs:
+Several projects and apps now connect AI agents to Final Cut Pro. This table compares three approaches:
 
 | | **fcp-mcp-server** (this) | [SpliceKit](https://github.com/elliotttate/SpliceKit) | [CommandPost](https://commandpost.fcp.cafe/) |
 |---|---|---|---|
@@ -371,7 +373,7 @@ Three projects have connected AI agents to Final Cut Pro. They make different tr
 | Survives FCP updates | **Yes — no patching** | Re-patch per FCP version | Mostly |
 | Works on managed/corporate Macs | **Yes** | No (requires binary patching) | Varies (Accessibility perms) |
 | Works without FCP installed | **Yes** (pure XML mode) | No | No |
-| MCP server | **Yes, active** (this repo) | Yes (last release v3.3.9, 2026-08-29) | Planned, [PR unmerged](https://github.com/CommandPost/CommandPost/pull/3514) |
+| MCP server | **Yes, active** (this repo) | Yes (last release v3.3.9, 2026-08-29) | In development for CommandPost v3 ([FCP Cafe](https://fcp.cafe/), 2026-11-27) |
 | Requires | Python 3.10+ | Patched FCP binary | CommandPost app |
 
 The editing apps' own makers, checked 2026-11-12: DaVinci Resolve 21.1 ships
@@ -379,8 +381,8 @@ a native MCP server ([Blackmagic's 21.1 notes](https://www.blackmagicdesign.com/
 updated 2026-09-08; reported as Studio only by secondary sources). Adobe says
 MCP integrations come to Creative Cloud customers in early 2027
 ([Adobe, 2026-11-10](https://blog.adobe.com/en/publish/2026/11/10/explore-new-ways-create-across-creative-cloud-adobe-firefly-while-advancing-craft-precision-choice-control)).
-Apple ships no MCP and no new automation surface for Final Cut Pro through
-12.4 ([release notes](https://support.apple.com/en-us/102825)), so FCPXML and
+Apple's Final Cut Pro [release notes](https://support.apple.com/en-us/102825)
+through 13.0 list no MCP server (checked 2026-12-03), so FCPXML and
 Apple events remain the sanctioned way in.
 
 SpliceKit's runtime depth is genuinely impressive — if you're on your own Mac and comfortable patching FCP, it can do things XML never will. This project stays on the no-patch side so it runs anywhere, survives every FCP update, and can be trusted with client libraries. Full ecosystem analysis: [capability audit](docs/CAPABILITY-AUDIT-2026-06.md).
@@ -954,8 +956,8 @@ default and every preview picture is labelled and returned inline (see
 
 | Component | Supported Versions |
 |-----------|--------------------|
-| FCPXML format | reads v1.8 – v1.14 · writes v1.13 (modified files keep their source version) |
-| Final Cut Pro | **for Mac** 10.4+ through 12.4 (the newest release, 2026-09-29, per Apple's notes, checked 2026-11-12) · flat `.fcpxml` and `.fcpxmld` bundles (sidecars preserved). Final Cut Pro for iPad has no documented FCPXML import or export, so it is not supported |
+| FCPXML format | reads v1.8 – v1.14, and 1.15 in part (below) · writes v1.13 (modified files keep their source version) |
+| Final Cut Pro | **for Mac** 10.4+ through 12.4. 13.0 (2026-11-18, FCPXML 1.15): reading and marker edits are checked against Apple's 1.15 DTD; a real export and import round trip is not yet checked (2026-12-03) · flat `.fcpxml` and `.fcpxmld` bundles (sidecars preserved). Final Cut Pro for iPad has no documented FCPXML import or export, so it is not supported |
 | Python | 3.10, 3.11, 3.12 |
 | MCP protocol | Spec versions are dates; the installed `mcp` SDK negotiates one. `mcp` 1.28.1 speaks up to 2025-11-25 and `mcp` 2.3.0 up to 2026-07-28, the current spec (checked 2026-11-12). Tasks, elicitation by `InputRequiredResult` and skills over MCP need 2026-07-28, so `mcp` 2.x; on 1.x elicitation still works over `elicitation/create` |
 | `mcp` SDK | 1.21.1 through 2.x — both the decorator API and the `add_request_handler` API that replaced it. CI tests the declared floor and 2.x on every push |

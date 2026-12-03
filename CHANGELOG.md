@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed
+- **FCPXML 1.15 (Final Cut Pro 13.0): a marker added to a `<video>` with Natural Motion Blur** was
+  written before `<adjust-natural-motion-blur>`, which Apple's 1.15 DTD rejects. Writers and the
+  keyframe editor now rank the element, and the order check no longer warns on a valid file.
+
+### Changed
+- The Claude Code plugin's `.mcp.json` pins `fcp-mcp-server` to the release version, and the version
+  test covers it.
+- Docs: `docs/QUESTIONS.md`, `docs/WITH-JUMPER.md`, and README compatibility and comparison lines
+  brought up to date for Final Cut Pro 13.0.
+
 ## [0.37.0] - 2026-12-02
 
 New operations and a fix. The one behaviour change: calls may now pass a `clip_path`; calls that pass names behave as before.

@@ -49,6 +49,7 @@ _PREFIX_ORDER = (
     "adjust-360-transform", "adjust-reorient", "adjust-orientation",
     "adjust-cinematic", "adjust-colorConform", "adjust-stereo-3D",
     "adjust-volume", "adjust-panner",
+    "adjust-natural-motion-blur",  # FCPXML 1.15, <video> only
 )
 def _number(value) -> str:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
