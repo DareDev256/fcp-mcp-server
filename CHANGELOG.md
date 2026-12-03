@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-02
+
+New operations and a fix. The one behaviour change: calls may now pass a `clip_path`; calls that pass names behave as before.
+
+Thanks to **@ICeZer0** (audio enhancements, media replacement, marker editing, #62) and **@Bouliw**
+(Final Cut Pro Trial, #56).
+
+### Fixed
+- **Live mode works with the Final Cut Pro free trial** (#56): when `Final Cut Pro Trial.app` is the only
+  Final Cut installed, listing libraries and pushing a timeline now address it by name.
+
 ### Added
 - **`edit.set_audio_enhancements`**: Final Cut's audio enhancements on clips chosen by `clip_path`, written
   the way Final Cut 12 exports them, as `<audio-channel-source>` children in DTD order: Voice Isolation,
