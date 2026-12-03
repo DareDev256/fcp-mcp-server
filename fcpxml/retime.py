@@ -52,6 +52,23 @@ def _speed(value) -> Fraction:
     return Fraction(str(value))
 
 
+# Final Cut's retime "Video Quality" choices, and the first FCPXML version whose DTD
+# accepts each one (None: every version this editor reads).
+FRAME_SAMPLING = {
+    "floor": None,
+    "nearest-neighbor": None,
+    "frame-blending": None,
+    "optical-flow-classic": None,
+    "optical-flow": None,
+    "optical-flow-frc": "1.12",
+    "vsa-motion-blur": "1.15",
+}
+
+
+def _version_tuple(version):
+    return tuple(int(part) for part in version.split(".") if part.isdigit())
+
+
 class LinearTimeMap:
     """A strictly positive, piecewise-linear map with exact bounded inversion."""
 
@@ -336,12 +353,24 @@ class RetimeEditor:
                 plan.append((sibling, _native_time(offset + delta)))
         return plan, sequence_duration, delta
 
-    def set_speed_curve(self, clip_path, speed_keyframes, ripple=True, preserve_pitch=True, frame_sampling="floor"):
+    def _frame_sampling(self, clip, requested):
+        """The sampling to write: the caller's choice, else the clip's own, else Normal."""
+        if requested is None:
+            existing = clip.find("timeMap")
+            requested = (existing.get("frameSampling") if existing is not None else None) or "floor"
+        if requested not in FRAME_SAMPLING:
+            raise ValueError("Unsupported frame_sampling; use " + ", ".join(FRAME_SAMPLING))
+        needed = FRAME_SAMPLING[requested]
+        version = self.modifier.root.get("version", "")
+        if needed and _version_tuple(version) < _version_tuple(needed):
+            raise ValueError(f"frame_sampling {requested} needs FCPXML {needed} or later; this file is {version or 'unversioned'}")
+        return requested
+
+    def set_speed_curve(self, clip_path, speed_keyframes, ripple=True, preserve_pitch=True, frame_sampling=None):
         clip, context = self._target(clip_path)
         if not isinstance(preserve_pitch, bool):
             raise ValueError("preserve_pitch must be a boolean")
-        if frame_sampling not in ("floor", "nearest-neighbor", "frame-blending", "optical-flow-classic", "optical-flow"):
-            raise ValueError("Unsupported frame_sampling; use floor, nearest-neighbor, frame-blending, optical-flow-classic or optical-flow")
+        frame_sampling = self._frame_sampling(clip, frame_sampling)
         points = self._inputs(speed_keyframes, context["frame_duration"])
         mapping = self._bake(points, context["frame_duration"], context["start"], context["source_start"])
         source_end = mapping.points[-1][1]
@@ -382,6 +411,8 @@ class RetimeEditor:
         """
         clip, context = self._target(clip_path)
         changed = context["time_map"] is not None
+        old_map = clip.find("timeMap")
+        removed_sampling = (old_map.get("frameSampling") or "floor") if old_map is not None else None
         source_start, source_end = context["source_start"], context["source_end"]
         if changed:
             frame, origin = context["frame_duration"], context["asset_start"]
@@ -425,5 +456,6 @@ class RetimeEditor:
                 "source_end_adjustment": format_exact_seconds(end_adjustment),
                 "source_trim_change": format_exact_seconds(consumed - (context["source_end"] - context["source_start"])),
                 "source_snap_policy": "nearest source frame, at most half a frame per endpoint",
+                "removed_frame_sampling": removed_sampling,
                 "warnings": (["Source in/out were snapped to the nearest source-frame boundaries; see adjustment fields"]
                              if start_adjustment or end_adjustment else [])}

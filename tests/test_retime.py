@@ -378,3 +378,38 @@ def test_optical_flow_classic_schema_option_is_accepted(make_editor):
     editor = make_editor()
     result = editor.set_speed_curve(path_for(editor), curve(), frame_sampling="optical-flow-classic")
     assert result["frame_sampling"] == "optical-flow-classic"
+
+
+@pytest.mark.parametrize("sampling", ["optical-flow", "optical-flow-frc", "vsa-motion-blur"])
+def test_a_new_speed_keeps_the_clips_frame_sampling(make_editor, sampling):
+    editor = make_editor()
+    editor.modifier.root.set("version", "1.15")
+    editor.set_speed_curve(path_for(editor), curve(2, 2), frame_sampling=sampling)
+    result = editor.set_speed_curve(path_for(editor), curve(1, 1))
+    assert result["frame_sampling"] == sampling
+    assert editor.modifier.root.find(".//timeMap").get("frameSampling") == sampling
+
+
+def test_an_explicit_frame_sampling_replaces_the_clips_own(make_editor):
+    editor = make_editor()
+    editor.set_speed_curve(path_for(editor), curve(2, 2), frame_sampling="optical-flow")
+    editor.set_speed_curve(path_for(editor), curve(1, 1), frame_sampling="floor")
+    assert editor.modifier.root.find(".//timeMap").get("frameSampling") == "floor"
+
+
+@pytest.mark.parametrize("sampling, version", [("vsa-motion-blur", "1.14"), ("optical-flow-frc", "1.11")])
+def test_frame_sampling_newer_than_the_file_is_refused(make_editor, sampling, version):
+    editor = make_editor()
+    editor.modifier.root.set("version", version)
+    before = raw(editor)
+    with pytest.raises(ValueError, match="needs FCPXML"):
+        editor.set_speed_curve(path_for(editor), curve(), frame_sampling=sampling)
+    assert raw(editor) == before
+
+
+def test_reset_reports_the_frame_sampling_it_removed(make_editor):
+    editor = make_editor()
+    editor.modifier.root.set("version", "1.15")
+    editor.set_speed_curve(path_for(editor), curve(2, 2), frame_sampling="vsa-motion-blur")
+    assert editor.reset_speed(path_for(editor))["removed_frame_sampling"] == "vsa-motion-blur"
+    assert editor.reset_speed(path_for(editor))["removed_frame_sampling"] is None

@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.37.2] - 2026-12-03
+
+One output change: setting a new speed on a clip that is already retimed now keeps its frame sampling.
+
+### Fixed
+- **Re-speeding a retimed clip no longer resets its frame sampling to Normal.** `set_speed_curve`
+  without `frame_sampling` wrote `floor` over whatever the clip carried. It now keeps the clip's own;
+  pass `frame_sampling="floor"` for the old result.
+
+### Added
+- `frame_sampling` accepts `optical-flow-frc` (FCPXML 1.12 and later) and `vsa-motion-blur`
+  (FCPXML 1.15). An older file is refused with a reason.
+- `reset_speed` reports `removed_frame_sampling` so it can be passed back.
+
+Checked in Final Cut Pro 13.0 on a generated test clip: `frame-blending` and `optical-flow` came back
+unchanged after import and export. `vsa-motion-blur` is written to the file, but at 150% Final Cut
+exported that clip as `nearest-neighbor`, so check the clip's Video Quality after importing.
+
 ## [0.37.1] - 2026-12-03
 
 Fixes for Final Cut Pro 13.0 files. No call that worked before returns anything different, except that
