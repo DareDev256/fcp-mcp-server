@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+- **`edit.set_audio_enhancements`**: Final Cut's audio enhancements on clips chosen by `clip_path`, written
+  the way Final Cut 12 exports them, as `<audio-channel-source>` children in DTD order: Voice Isolation,
+  Loudness (amount, uniformity), Noise Removal, Hum Removal (50/60 Hz) and the EQ preset (`voice_enhance` and
+  the rest). Amounts are fractions (0.35 is the Inspector's 35%). Omit a key to keep it, pass null to remove
+  it. For editors who want a dialogue chain set from a conversation and left editable in the Inspector.
+- **`edit.replace_media`**: one asset-clip plays a new file and keeps its place, length, in-point, timeMap,
+  volume, fades, markers and connected clips. The file gets its own asset and probed format, so a 4K render
+  replacing a 1080p clip is 4K in Final Cut. `relink_media` cannot do this: Final Cut matches the old asset by
+  uid on import and keeps the old file. Refuses a file shorter than the media the clip reads, a clock that
+  starts elsewhere, and a path outside `FCP_PROJECTS_DIRS`.
+- **`mark.edit_markers`**: rename, re-note or delete markers and chapter markers chosen by their exact text,
+  optionally on one `clip_path`. A text that matches several needs `all: true`. Every edit is checked
+  before any is applied.
+
+### Changed
+- **`split_clip`, `trim_clip` and `delete_clips` accept a `clip_path`** wherever they took a name. Final Cut
+  names every bladed piece the same, and a name reaches only the last piece (split, trim) or the first
+  (delete). A clip_path reaches exactly one. Calls that pass names behave as before.
+- The keyframe `interp` description is shorter (same rules), so the advertised schema stays within its
+  budget with three more actions.
+
 ## [0.36.1] - 2026-11-27
 
 Security release. Safe to take mid-project: no operation's output changes for

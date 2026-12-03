@@ -63,11 +63,9 @@ _KEYFRAMES = {
             }]},
             "interp": {"type": "string", "enum": _curve_modes("interp"),
                        "description": (
-                           "Native temporal interpolation: opacity supports ease/easeIn/easeOut; other properties accept linear only. "
-                           "Serialized without per-frame baking. "
-                           "Omit to preserve an existing point; new points default to linear. "
-                           "Explicit linear normalizes interpolation attributes per property. "
-                           "For nonlinear opacity interp, omit curve; its native encoding removes that attribute."
+                           "Native interpolation, not baked: ease/easeIn/easeOut on opacity only, else linear. "
+                           "Omit to keep a point's own (new points: linear); linear normalizes the property. "
+                           "Nonlinear opacity: omit curve."
                        )},
             "curve": {"type": "string", "enum": _curve_modes("curve"),
                       "description": (

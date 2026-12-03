@@ -59,7 +59,7 @@ the whole cut, filmstrips with their waveforms, Final Cut's role colours, a glyp
 per marker kind, a playhead that snaps to cuts, buttons that call the other
 tools.
 
-**Cut it.** 15 grouped tools, 102 operations: trims, splits, silence removal,
+**Cut it.** 15 grouped tools, 105 operations: trims, splits, silence removal,
 markers from transcripts and beats, rough cuts, keyframes and speed ramps,
 transcript edits, cross-NLE export, and a push into a running Final Cut Pro.
 
@@ -481,7 +481,7 @@ operation goes in `action`:
 ## Tools
 
 As of v0.19.0, the MCP tool list Claude sees by default is **15 grouped
-verbs**, not 102 flat tool names:
+verbs**, not 105 flat tool names:
 
 | Group | Covers |
 |-------|--------|
@@ -502,14 +502,14 @@ verbs**, not 102 flat tool names:
 | `gen` | **Generative fill behind a money gate** — `gen_quote` prices a job (fal Kling/Wan, Gemini Omni Flash; Runway/Luma honest stubs); `gen_fill_gap` / `gen_broll` / `gen_extend_clip` refuse without `quote_id` + `confirm=true`, a key, and a price under `FCP_MCP_GEN_MAX_USD`; the result is ffprobed, attached as a `generated` lane clip with a marker, DTD-checked and journaled |
 
 Each call has the same shape: `{"action": "trim_clip", "args": {...}}`. The
-`action` is one of the 102 operation names below; `args` is whatever that
+`action` is one of the 105 operation names below; `args` is whatever that
 tool always took. The group dispatches straight into the same handler — the
 behavior is identical, only the schema Claude sees up front is smaller. An
 unknown or cross-group action returns an error listing the valid actions for
 that group, so a wrong guess is recoverable in one turn.
 
 **Grouping is what's advertised, not what's callable.** `call_tool` resolves
-every one of the 102 operation names from a handler registry that doesn't care
+every one of the 105 operation names from a handler registry that doesn't care
 what `list_tools` chose to show — an existing MCP config that calls `trim_clip`
 directly keeps working with no changes. If you'd rather also see the flat tool
 schemas (e.g. for debugging, or a client that doesn't like the grouped shape),
@@ -519,7 +519,7 @@ set:
 FCP_MCP_LEGACY_TOOLS=1
 ```
 
-This advertises the 71 flat schemas alongside the 15 groups — 86 tools in
+This advertises the 74 flat schemas alongside the 15 groups — 89 tools in
 total. The 31 operations that were born as group actions (`preview`, `watch`,
 `index`, `scenes`, `organize`, `find`, plus `import_edl_json`) have no flat
 schema and are reached through their group.
@@ -791,10 +791,10 @@ ln -s "$PWD/fcp-mcp-server/skill" ~/.claude/skills/final-cut-pro
 
 ---
 
-## All 102 Operations
+## All 105 Operations
 
-The 102 operations below are what the 15 groups in [Tools](#tools) dispatch
-to — every `action` value the groups accept. The 71 flat-schema operations are
+The 105 operations below are what the 15 groups in [Tools](#tools) dispatch
+to — every `action` value the groups accept. The 74 flat-schema operations are
 still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 
 | Category | Tools | What It Does |
@@ -816,6 +816,7 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 | **Beat Sync** | 2 | Import beat markers, snap cuts to beats |
 | **Import** | 3 | SRT/VTT subtitles, YouTube chapters → markers; video-use `edl.json` → FCPXML |
 | **Audio** | 1 | Add audio clips, music beds at any lane |
+| **Clip edits** | 3 | Final Cut audio enhancements (Voice Isolation, Loudness, Noise/Hum Removal, EQ preset) by clip_path; replace a clip's media in place with a new asset and format; rename or delete markers |
 | **Compound** | 2 | Create/flatten compound clips |
 | **Templates** | 2 | Pre-built timeline structures (intro/outro, lower thirds, music video) |
 | **Effects** | 1 | List FCP transition effects with UUIDs |
@@ -830,7 +831,7 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 | **Find** | 3 | Shot search across transcript, metadata and vision tiers; warm the index; assemble a selects reel |
 | **View** | 2 | The MCP Apps timeline payload (`view_timeline`) and the clip inspector (`view_clip`) |
 | **Generative fill** | 4 | Quote a job, then fill a gap, add B-roll or extend a clip against a confirmed quote |
-| | **102** | |
+| | **105** | |
 
 <details>
 <summary><strong>Full tool reference (click to expand)</strong></summary>
@@ -935,7 +936,7 @@ default and every preview picture is labelled and returned inline (see
 | `FCP_MAX_BATCH_MARKERS` | No | `10000` | Cap on markers written by one batch or import operation. Excess markers are reported as dropped, never silently skipped |
 | `FCP_MAX_TRANSCRIPT_CHARS` | No | `1048576` | Cap on inline transcript text passed to `import_transcript_markers` |
 | `FCPXML_DTD_DIR` | No | FCP app bundle | Directory of Apple `FCPXMLv*_*.dtd` files for DTD validation (auto-detected from the installed Final Cut Pro) |
-| `FCP_MCP_LEGACY_TOOLS` | No | unset | Set to `1` to advertise the 71 flat tool schemas alongside the 15 grouped tools |
+| `FCP_MCP_LEGACY_TOOLS` | No | unset | Set to `1` to advertise the 74 flat tool schemas alongside the 15 grouped tools |
 | `FCP_WATCH_DIR` | No | unset | Default folder `watch_start` observes for Final Cut Pro XML exports |
 | `FCP_MCP_AUTOPUSH` | No | unset | Set to `1` so every write also imports into the running Final Cut Pro. Off by default — repeated imports accumulate library churn, which is your call to make |
 | `FCP_MCP_INDEX` | No | `~/.fcp-mcp/index.db` | Where the analysis cache lives. `off` disables it entirely; every tool still works, it just recomputes. Any other value is a path |
@@ -969,7 +970,7 @@ default and every preview picture is labelled and returned inline (see
 ```
 fcp-mcp-server/           ~15.7k lines Python
 ├── server.py              MCP entry point — 15 grouped tools advertised by default
-│                          (TOOL_GROUPS), dispatching into 102 handlers
+│                          (TOOL_GROUPS), dispatching into 105 handlers
 │                          (TOOL_HANDLERS); 5 prompts, resource discovery.
 │                          FCP_MCP_LEGACY_TOOLS=1 re-advertises the flat tools.
 │                          Binds itself to tools/ via bind_server() — group modules
