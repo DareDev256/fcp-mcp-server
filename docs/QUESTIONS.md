@@ -16,8 +16,15 @@ Partly checked. Final Cut Pro 13.0 (2026-11-18) moved FCPXML to 1.15. Reading a
 1.15 file and adding a marker to it is tested against Apple's 1.15 DTD,
 including Natural Motion Blur, hold and bezier keyframes and gap flags. A clip
 with a fixed Natural Motion Blur amount can be retimed; an animated amount is
-refused with a reason. A real export from 13.0 and import back into it has
-**not** been checked yet.
+refused with a reason.
+
+One real round trip passed on 2026-12-03 with 0.37.1, on a generated test clip:
+Final Cut 13.0 exported the XML, a marker was added and a clip's speed changed,
+and Final Cut imported the result and exported it again with both intact. One
+limit showed up: a speed change writes its own frame sampling (Normal unless you
+ask otherwise) and cannot yet write the new `vsa-motion-blur` or
+`optical-flow-frc` modes, so a clip using one loses that choice. Camera footage
+has **not** been checked yet.
 
 ## Does it work on my multicam project?
 
