@@ -14,9 +14,10 @@ running Final Cut Pro. It cannot read your open timeline by itself.
 
 Partly checked. Final Cut Pro 13.0 (2026-11-18) moved FCPXML to 1.15. Reading a
 1.15 file and adding a marker to it is tested against Apple's 1.15 DTD,
-including Natural Motion Blur, hold and bezier keyframes and gap flags. A real
-export from 13.0 and import back into it has **not** been checked yet. Retiming
-a clip that has Natural Motion Blur is refused with a reason.
+including Natural Motion Blur, hold and bezier keyframes and gap flags. A clip
+with a fixed Natural Motion Blur amount can be retimed; an animated amount is
+refused with a reason. A real export from 13.0 and import back into it has
+**not** been checked yet.
 
 ## Does it work on my multicam project?
 

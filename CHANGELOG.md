@@ -2,10 +2,17 @@
 
 ## [Unreleased]
 
+## [0.37.1] - 2026-12-03
+
+Fixes for Final Cut Pro 13.0 files. No call that worked before returns anything different, except that
+the marker case below now writes valid XML. A real 13.0 export and import round trip is not yet checked.
+
 ### Fixed
 - **FCPXML 1.15 (Final Cut Pro 13.0): a marker added to a `<video>` with Natural Motion Blur** was
   written before `<adjust-natural-motion-blur>`, which Apple's 1.15 DTD rejects. Writers and the
   keyframe editor now rank the element, and the order check no longer warns on a valid file.
+- **A clip with a fixed Natural Motion Blur amount can be retimed.** `set_speed_curve` refused it as
+  an unknown adjustment. An animated amount is still refused.
 
 ### Changed
 - The Claude Code plugin's `.mcp.json` pins `fcp-mcp-server` to the release version, and the version
