@@ -376,6 +376,18 @@ Several projects and apps now connect AI agents to Final Cut Pro. This table com
 | MCP server | **Yes, active** (this repo) | Yes (last release v3.3.9, 2026-08-29) | In development for CommandPost v3 ([FCP Cafe](https://fcp.cafe/), 2026-11-27) |
 | Requires | Python 3.10+ | Patched FCP binary | CommandPost app |
 
+Other routes to the same editor, described from their own pages (checked
+2026-12-03; prices move, so follow the link). None was tested by this project:
+
+| Tool | What it is | Price on its page |
+|---|---|---|
+| [Spellshot](https://spellshot.ai) | An AI editing extension inside Final Cut Pro | Free with your own agent, or US$20 a month |
+| [AskEditor](https://askeditor.com/blog/claude-final-cut-pro) | A Mac app, in beta, that edits the open project | Free plan; paid from US$20 a month |
+| [Cutler](https://cutler.miracontents.com) | A Mac app that builds a first cut and hands Final Cut a project | One-time licence, free trial |
+| [ButterCut](https://buttercut.io) | Claude skills for selects and rough cuts, for several editors | Free core; Pro US$49 a year |
+| [Jumper](https://getjumper.io/ai-agents/final-cut-pro) | Footage search over MCP; [works alongside](docs/WITH-JUMPER.md) | Commercial, with a trial |
+| [dreliq9/fcp-mcp](https://github.com/dreliq9/fcp-mcp) | Another open source Final Cut Pro MCP server | Free |
+
 The editing apps' own makers, checked 2026-11-12: DaVinci Resolve 21.1 ships
 a native MCP server ([Blackmagic's 21.1 notes](https://www.blackmagicdesign.com/support/content/readme/baf7c071c0524fbf8ccc961925c9f443),
 updated 2026-09-08; reported as Studio only by secondary sources). Adobe says

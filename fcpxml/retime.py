@@ -25,6 +25,9 @@ _STATIC_INTRINSICS = {
     "adjust-crop", "adjust-corners", "adjust-conform", "adjust-panner",
     "adjust-colorConform", "adjust-360-transform", "adjust-reorient",
     "adjust-orientation", "adjust-stereo-3D",
+    # FCPXML 1.15. Apple's 13.0 notes list full support on retimed footage; a
+    # keyframed amount is still refused below like any other animated static.
+    "adjust-natural-motion-blur",
 }
 
 

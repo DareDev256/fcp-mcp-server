@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from fcpxml.keyframes import _insert_adjustment
+from fcpxml.retime import RetimeEditor
 from fcpxml.writer import FCPXMLModifier, _check_child_order
 
 DTD = Path(
@@ -90,3 +91,36 @@ def test_edited_file_matches_apples_115_dtd(source, tmp_path):
             capture_output=True, text=True,
         )
         assert result.returncode == 0, result.stderr
+
+
+def _retimed(tmp_path, blur):
+    plain = DOC[: DOC.index("<adjust-transform>")] + blur + DOC[DOC.index("</video>"):]
+    source = tmp_path / "retime.fcpxml"
+    source.write_text(plain)
+    editor = RetimeEditor(FCPXMLModifier(str(source)))
+    clip = editor.list_speed_points()["clips"][0]["clip_path"]
+    editor.set_speed_curve(clip, [{"time": "0s", "speed": 2}, {"time": "5s", "speed": 2}])
+    out = tmp_path / "retimed.fcpxml"
+    editor.modifier.save(str(out))
+    return out
+
+
+def test_a_clip_with_motion_blur_can_be_retimed(tmp_path):
+    video = ET.parse(_retimed(tmp_path, '<adjust-natural-motion-blur amount="50"/>')).getroot().find(".//video")
+    assert [c.tag for c in video] == ["timeMap", "adjust-natural-motion-blur"]
+    assert video.find("adjust-natural-motion-blur").get("amount") == "50"
+
+
+def test_animated_motion_blur_is_still_refused(tmp_path):
+    animated = ('<adjust-natural-motion-blur><param name="amount"><keyframeAnimation>'
+                '<keyframe time="0s" value="10"/></keyframeAnimation></param></adjust-natural-motion-blur>')
+    with pytest.raises(ValueError, match="adjust-natural-motion-blur"):
+        _retimed(tmp_path, animated)
+
+
+@pytest.mark.skipif(not DTD.exists(), reason="Final Cut Pro 13 DTD not installed")
+def test_retimed_motion_blur_matches_apples_115_dtd(tmp_path):
+    out = _retimed(tmp_path, '<adjust-natural-motion-blur amount="50"/>')
+    result = subprocess.run(["xmllint", "--noout", "--dtdvalid", DTD.as_uri(), str(out)],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
