@@ -369,8 +369,9 @@ shipped, and the packaging bug that made four consecutive releases uninstall-
 able was found by a user, not by us. So the release is one unbroken sequence,
 and it is not done in the middle.
 
-1. **Bump all four version locations.** `pyproject.toml`, `server.py`
-   `__version__`, `server.json` (twice) and `.claude-plugin/plugin.json`.
+1. **Bump all five version locations.** `pyproject.toml`, `server.py`
+   `__version__`, `server.json` (twice), `.claude-plugin/plugin.json` and the
+   `uvx` pin in `.mcp.json`.
    `tests/test_version.py` is the only thing that catches the last two; run
    it, do not eyeball it. The counts in `server.json`'s and `plugin.json`'s
    descriptions are measured from `TOOL_GROUPS` / `TOOL_HANDLERS` by the

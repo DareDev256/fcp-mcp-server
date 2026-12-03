@@ -1,0 +1,62 @@
+# Claude and Final Cut Pro: the questions editors ask
+
+Answers for fcp-mcp-server, checked 2026-12-03.
+
+## Can Claude edit in Final Cut Pro?
+
+Apple ships no Claude connection or MCP server for Final Cut Pro; the
+[release notes](https://support.apple.com/en-us/102825) through 13.0 list none.
+This project works on Final Cut Pro's XML: you use `File > Export XML…`, ask for
+the job, and import the new file. `push_to_fcp` can send a file back into a
+running Final Cut Pro. It cannot read your open timeline by itself.
+
+## Does it work with Final Cut Pro 13.0?
+
+Partly checked. Final Cut Pro 13.0 (2026-11-18) moved FCPXML to 1.15. Reading a
+1.15 file and adding a marker to it is tested against Apple's 1.15 DTD,
+including Natural Motion Blur, hold and bezier keyframes and gap flags. A real
+export from 13.0 and import back into it has **not** been checked yet. Retiming
+a clip that has Natural Motion Blur is refused with a reason.
+
+## Does it work on my multicam project?
+
+Multicam clips in the XML are read, including connected multicam clips on a gap
+storyline, and the media tools open the angle files. That is reading and media
+analysis; it is not a promise that every edit works inside a multicam angle. If
+yours reads wrong, [open an issue](https://github.com/DareDev256/fcp-mcp-server/issues)
+with a small XML sample.
+
+## What does it cost?
+
+The server is free and MIT licensed. You need an MCP client, and the AI plan or
+model behind it is yours to pay for. The optional `gen` tools call paid video
+services; they quote first and wait for a confirmation.
+
+## How hard is setup?
+
+One terminal command, for Claude Code:
+
+```bash
+claude mcp add fcpxml -e FCP_PROJECTS_DIR=~/Movies -- uvx fcp-mcp-server
+```
+
+[Quick Start](../README.md#quick-start) covers other clients.
+
+## Can it transcribe my language?
+
+Local transcription uses Whisper (the `[transcribe]` extra) and can write SRT.
+On 2026-12-03 a short Japanese sample and a short Mandarin sample were each
+detected and transcribed correctly with the `small` model. Both were clean
+synthetic voices, so real footage will do worse. The default filler words are
+English; pass your own list in `fillers` for another language.
+
+## What leaves my Mac?
+
+XML editing and local transcription run on your Mac. Your AI client receives
+what the tools return, which can include file names, clip names and transcript
+text. Choosing the ElevenLabs transcription backend uploads the media file, and
+the `gen` tools send requests to the service you pick. Both are opt-in.
+
+## What about footage search?
+
+See [using it with Jumper](WITH-JUMPER.md).

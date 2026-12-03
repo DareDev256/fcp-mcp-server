@@ -243,6 +243,9 @@ _ASSET_CLIP_CHILD_ORDER = [
     'adjust-360-transform', 'adjust-reorient', 'adjust-orientation',
     'adjust-cinematic', 'adjust-colorConform', 'adjust-stereo-3D',
     'adjust-volume', 'adjust-panner',
+    # FCPXML 1.15, <video> only: after every other video intrinsic. <video>
+    # takes no volume or panner, so ranking it here is right for it.
+    'adjust-natural-motion-blur',
     # anchor items (connected clips, titles, etc.)
     'audio', 'video', 'clip', 'title', 'caption',
     'mc-clip', 'ref-clip', 'sync-clip', 'asset-clip', 'audition', 'spine',

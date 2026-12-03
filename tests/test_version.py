@@ -76,3 +76,12 @@ def test_plugin_json_version_and_counts_match():
     assert d["version"] == server.__version__
     assert f"{len(server.TOOL_GROUPS)} grouped tools" in d["description"]
     assert f"{len(server.TOOL_HANDLERS)} operations" in d["description"]
+
+
+def test_plugin_mcp_json_pins_this_release():
+    """The Claude plugin directory blocks an unpinned uvx launcher, and a pin
+    nobody bumps would keep plugin users on an old release."""
+    import json
+
+    config = json.loads((Path(__file__).resolve().parent.parent / ".mcp.json").read_text())
+    assert config["mcpServers"]["fcp"]["args"] == [f"fcp-mcp-server=={server.__version__}"]
