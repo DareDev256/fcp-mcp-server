@@ -34,8 +34,8 @@ def test_the_effect_config_is_byte_identical_to_final_cuts():
 
 def test_the_reference_reads_back():
     assert custom_lut.lut_reference_from_param(FINAL_CUT_VALUE) == FINAL_CUT_REFERENCE
-    value = custom_lut.lut_param_value("0123456789abcdef0123456789abcdef:secondary-main")
-    assert custom_lut.lut_reference_from_param(value) == "0123456789abcdef0123456789abcdef:secondary-main"
+    value = custom_lut.lut_param_value("0123456789abcdef0123456789abcdef:grade-main")
+    assert custom_lut.lut_reference_from_param(value) == "0123456789abcdef0123456789abcdef:grade-main"
 
 
 def test_placeholder_reference_is_the_md5_of_the_file(tmp_path):
@@ -64,7 +64,7 @@ def test_set_custom_lut_adds_one_effect_resource_and_replaces_not_stacks():
 async def test_set_custom_lut_over_mcp(tmp_path, monkeypatch):
     project = tmp_path / "input.fcpxml"
     project.write_text(XML)
-    lut = tmp_path / "secondary-main.cube"
+    lut = tmp_path / "grade-main.cube"
     lut.write_text(CUBE)
     monkeypatch.setattr(server, "READ_ROOTS", [str(tmp_path)])
     out = tmp_path / "lut.fcpxml"
