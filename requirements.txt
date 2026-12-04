@@ -10,7 +10,7 @@
 mcp>=1.21.1
 
 # XML Parsing
-lxml>=6.1.3
+lxml>=6.2.1
 
 # Dev / Testing
 pytest>=7.0.0
