@@ -65,6 +65,36 @@ ACTION_SCHEMAS = {
             "output_path": _OUTPUT,
         },
     },
+    "copy_filters": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "from_clip_path", "to_clip_paths"],
+        "properties": {
+            "filepath": _FILE,
+            "from_clip_path": {**_CLIP_PATH, "description": "The clip whose video effects Final Cut wrote (e.g. a Custom LUT applied in Final Cut)."},
+            "to_clip_paths": {"type": "array", "minItems": 1, "maxItems": MAX_CLIPS, "items": _CLIP_PATH},
+            "names": {"type": "array", "minItems": 1, "items": {"type": "string"},
+                      "description": "Effect names to copy, e.g. [\"Custom LUT\"]. Default: every video effect on the source."},
+            "replace": {"type": "boolean", "default": True,
+                        "description": "Replace a target's existing effect of the same kind instead of stacking a second."},
+            "output_path": _OUTPUT,
+        },
+    },
+    "set_custom_lut": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "clip_paths", "lut_path"],
+        "properties": {
+            "filepath": _FILE,
+            "clip_paths": {"type": "array", "minItems": 1, "maxItems": MAX_CLIPS, "items": _CLIP_PATH},
+            "lut_path": {"type": "string", "description": "The .cube file."},
+            "lut_id": {"type": "string", "pattern": "^[0-9a-f]{32}$",
+                       "description": "Final Cut's id for this LUT, read from an export. Default: the id Final Cut already wrote for a LUT of this name in the timeline, else a placeholder (shows Offline until chosen once)."},
+            "name": {"type": "string", "description": "Name shown in Final Cut (default: the file name)."},
+            "input_space": {"type": "string", "enum": ["Rec. 709"], "default": "Rec. 709"},
+            "output_space": {"type": "string", "enum": ["Rec. 709"], "default": "Rec. 709"},
+            "mix": {"type": "number", "minimum": 0, "maximum": 1, "description": "Effect mix, 0..1 (default: Final Cut's, full)."},
+            "output_path": _OUTPUT,
+        },
+    },
     "replace_media": {
         "type": "object", "additionalProperties": False,
         "required": ["filepath", "clip_path", "src"],
@@ -86,6 +116,18 @@ _DESCRIPTIONS = {
         "Rename, re-note or delete existing markers and chapter markers, chosen by their exact text "
         "(optionally only on one clip_path). Each edit must match exactly one marker unless all is true; "
         "all edits are checked before any is applied. Writes a new file after available Apple DTD validation."
+    ),
+    "copy_filters": (
+        "Copy the video effects Final Cut wrote on one clip onto other clips, exactly as written: the way to "
+        "spread an effect whose settings Final Cut encodes (a Custom LUT's file reference) across a timeline. "
+        "Writes a new file after available Apple DTD validation."
+    ),
+    "set_custom_lut": (
+        "Put Final Cut's built-in Custom LUT effect on clips by clip_path, encoded the way Final Cut writes it. "
+        "Final Cut resolves a LUT by its own id (not the file's MD5): the id it already wrote for a LUT of this name "
+        "in the timeline is reused, or pass lut_id. A LUT Final Cut never loaded gets a placeholder and shows Offline "
+        "until chosen once; export and run again. Replaces an existing Custom LUT. "
+        "Writes a new file after available Apple DTD validation."
     ),
     "replace_media": (
         "Point one asset-clip at a new media file while keeping its place, length, in-point, speed, volume, fades, "
@@ -164,3 +206,39 @@ async def handle_edit_markers(arguments: dict) -> list:
         raise ValueError("edits must list 1..500 marker edits")
     return await _write(arguments, "edit_markers", "_markers",
                         lambda modifier: clip_edits.edit_markers(modifier.root, edits))
+
+
+async def handle_copy_filters(arguments: dict) -> list:
+    targets = arguments.get("to_clip_paths")
+    if not isinstance(targets, list) or not 1 <= len(targets) <= MAX_CLIPS or not all(isinstance(p, str) for p in targets):
+        raise ValueError(f"to_clip_paths must list 1..{MAX_CLIPS} clip_path strings")
+    return await _write(arguments, "copy_filters", "_effects",
+                        lambda modifier: clip_edits.copy_filters(modifier.root, arguments["from_clip_path"], targets,
+                                                                 arguments.get("names"), arguments.get("replace", True)))
+
+
+async def handle_set_custom_lut(arguments: dict) -> list:
+    from fcpxml import custom_lut
+    targets = arguments.get("clip_paths")
+    if not isinstance(targets, list) or not 1 <= len(targets) <= MAX_CLIPS or not all(isinstance(p, str) for p in targets):
+        raise ValueError(f"clip_paths must list 1..{MAX_CLIPS} clip_path strings")
+    lut = arguments.get("lut_path")
+    if not isinstance(lut, str) or not lut or "\x00" in lut:
+        raise ValueError("lut_path must be a nonempty path without null bytes")
+    _common.tools.server_module()._enforce_read_roots(lut, "LUT path")
+    placeholder = custom_lut.lut_reference(lut, arguments.get("name"))
+    md5, _, name = placeholder.partition(":")
+    srv = _common.tools.server_module()
+    known = custom_lut.known_lut_ids(srv.FCPXMLModifier(srv._validate_filepath(arguments["filepath"], (".fcpxml", ".fcpxmld"))).root)
+    lut_id = arguments.get("lut_id") or known.get(name) or md5
+    source = "given" if arguments.get("lut_id") else "final_cut" if known.get(name) and known[name] != md5 else "placeholder"
+    reference = f"{lut_id}:{name}"
+    result = await _write(arguments, "set_custom_lut", "_lut", lambda modifier: {
+        "lut": reference,
+        "clips": clip_edits.set_custom_lut(modifier.root, targets, reference, arguments.get("input_space", "Rec. 709"),
+                                           arguments.get("output_space", "Rec. 709"), arguments.get("mix")),
+        "id_source": source,
+        "note": ("Final Cut's own id for this LUT: it resolves on import." if source != "placeholder" else
+                 "Placeholder id: Final Cut shows this LUT Offline. Choose the .cube once in any clip's Custom LUT, "
+                 "export, and run set_custom_lut again on that export to give every clip Final Cut's id.")})
+    return result
