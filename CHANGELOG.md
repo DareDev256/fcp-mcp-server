@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+Fixes to the exports for other editors. None of these outputs has been imported into Premiere,
+Resolve or another NLE yet; they are checked against the files themselves.
+
+### Fixed
+- **FCP7 XML `<in>`/`<out>` included the file's start timecode.** A clip 30s into a camera file on a
+  01:00:00:00 clock asked for second 3630. They now count from the start of the file; a still starts
+  at 0. A start earlier than the file's own is written as 0 and named in the reply.
+- **FCP7 XML `<file>` held only `<pathurl>`.** It now has an `id`, name and rate, plus duration and
+  timecode when the asset declares them; later uses of the same file refer to it by `id`.
+- **The Resolve export broke compound clips.** `flatten_compounds` renamed `<ref-clip>` to
+  `<asset-clip>` while it still pointed at the compound, so the file was invalid and the contents
+  were lost. Compounds are now kept as written. Flattening is not implemented, and the reply says so.
+
+### Changed
+- `export_edl` and `export_fcp7_xml` replies list what is not carried: transitions, markers,
+  keywords, speed changes, titles and captions, effects, compound clips, and the audio each format
+  leaves out. The FCP7 XML reply no longer claims Avid compatibility.
+
 ## [0.42.0] - 2026-12-19
 
 ### Fixed

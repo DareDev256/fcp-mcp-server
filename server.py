@@ -39,6 +39,7 @@ from fcpxml import live
 from fcpxml import skills_ext as _skills
 from fcpxml import timeline_app as _timeline_app
 from fcpxml.diff import compare_timelines, format_diff
+from fcpxml.export import omission_section, omitted_from_file
 from fcpxml.mcp_compat import (
     APPS_EXTENSION_ID,
     ToolReply,
@@ -1975,7 +1976,7 @@ def _legacy_tool_list() -> list[Tool]:
                 "properties": {
                     "confirm_unreviewed": _CONFIRM_UNREVIEWED_SCHEMA,
                     "filepath": {"type": "string", "description": "Path to FCPXML file"},
-                    "flatten_compounds": {"type": "boolean", "default": True, "description": "Flatten compound clips for compatibility"},
+                    "flatten_compounds": {"type": "boolean", "default": True, "description": "Ask for compounds to be flattened. Not implemented: they are kept and the reply says so"},
                     "output_path": {"type": "string", "description": "Output path (default: adds _resolve suffix)"},
                 },
                 "required": ["filepath"]
@@ -1983,7 +1984,7 @@ def _legacy_tool_list() -> list[Tool]:
         ),
         Tool(
             name="export_fcp7_xml",
-            description="Export timeline as FCP7 XML (XMEML) for Premiere Pro, DaVinci Resolve, and Avid compatibility",
+            description="Export timeline as cuts-only FCP7 XML (XMEML) for Premiere Pro or DaVinci Resolve; the reply lists what is not carried",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -2585,14 +2586,20 @@ async def handle_export_edl(arguments: dict) -> Sequence[TextContent]:
     project, tl = _require_timeline(arguments["filepath"])
     edl = f"TITLE: {tl.name}\nFCM: NON-DROP FRAME\n\n"
     for i, c in enumerate(sorted(tl.media_clips(), key=lambda c: c.start.seconds), 1):
-        # Added in frames, so the source range is as long as the record range.
-        source_out = Timecode(c.source_start.frames + c.duration.frames, c.source_start.frame_rate)
-        edl += f"{i:03d}  AX       V     C        {format_timecode(c.source_start)} {format_timecode(source_out)} {format_timecode(c.start)} {format_timecode(c.end)}\n"
+        source_in = c.source_start or Timecode(frames=0, frame_rate=c.duration.frame_rate)
+        # Added in frames on the source's clock, so the source range is as long as the record range.
+        source_out = Timecode(
+            frames=source_in.frames + c.duration.frames,
+            frame_rate=source_in.frame_rate,
+            drop_frame=source_in.drop_frame,
+        )
+        edl += f"{i:03d}  AX       V     C        {format_timecode(source_in)} {format_timecode(source_out)} {format_timecode(c.start)} {format_timecode(c.end)}\n"
         edl += f"* FROM CLIP NAME: {c.name}\n"
         if c.retimed:
             edl += "* RETIMED CLIP: SOURCE RANGE NOT EXACT\n"
         edl += "\n"
-    return _text_result(f"```edl\n{edl}```")
+    omitted = omitted_from_file(_validate_filepath(arguments["filepath"], ('.fcpxml', '.fcpxmld')), tl, "edl")
+    return _text_result(f"```edl\n{edl}```{omission_section(omitted)}")
 
 
 async def handle_export_csv(arguments: dict) -> Sequence[TextContent]:

@@ -658,7 +658,9 @@ class MediaRef:
     instant of it is its one picture.
 
     ``width``/``height`` are the format's declared size, None when the format
-    does not declare one.
+    does not declare one. ``rate`` is the asset format's declared frames per
+    second, None for a still or a format without a ``frameDuration``.
+    ``drop_frame`` is the element's ``tcFormat="DF"``.
     """
     origin: Fraction = Fraction(0)
     duration: Optional[Fraction] = None
@@ -669,6 +671,8 @@ class MediaRef:
     # The element plays the asset's sound. False for a <video> element (the
     # picture component only), a still, or an asset without audio.
     has_audio: bool = False
+    rate: Optional[float] = None
+    drop_frame: bool = False
 
 
 @dataclass(frozen=True)

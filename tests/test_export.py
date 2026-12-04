@@ -1,6 +1,6 @@
 """Tests for fcpxml/export.py — DaVinci Resolve and XMEML export.
 
-Covers: attribute stripping, compound clip flattening, audio track
+Covers: attribute stripping, compound clips, audio track
 generation, lane mapping, file path handling, no-timeline error,
 doctype injection, NTSC detection.
 """
@@ -144,34 +144,21 @@ class TestAttributeStripping:
             os.unlink(out)
 
 
-class TestCompoundClipFlattening:
-    """ref-clip → asset-clip conversion when flatten_compounds=True."""
+class TestCompoundClips:
+    """A compound stays a ref-clip: renaming it to asset-clip left it pointing
+    at a <media> resource (invalid, contents lost)."""
 
-    def test_ref_clip_becomes_asset_clip(self):
+    def test_ref_clip_is_kept_and_reported_when_flattening_is_asked(self):
         src = _tmp(COMPOUND_XML)
         out = _out()
         try:
             exp = DaVinciExporter(src)
             exp.export_simplified_fcpxml(out, flatten_compounds=True)
             tree = ET.parse(out)
-            ref_clips = tree.findall('.//ref-clip')
-            asset_clips = tree.findall('.//asset-clip')
-            assert len(ref_clips) == 0, "ref-clip should be converted"
-            assert len(asset_clips) >= 1
-        finally:
-            os.unlink(src)
-            os.unlink(out)
-
-    def test_flatten_strips_compound_attrs(self):
-        """srcEnable and other compound-specific attrs should be removed."""
-        src = _tmp(COMPOUND_XML)
-        out = _out()
-        try:
-            exp = DaVinciExporter(src)
-            exp.export_simplified_fcpxml(out, flatten_compounds=True)
-            tree = ET.parse(out)
-            for clip in tree.findall('.//asset-clip'):
-                assert 'srcEnable' not in clip.attrib
+            clip = tree.find('.//project//ref-clip')
+            assert clip is not None
+            assert clip.get('srcEnable') == 'all'
+            assert any('not flattened' in line for line in exp.omitted)
         finally:
             os.unlink(src)
             os.unlink(out)
@@ -185,6 +172,7 @@ class TestCompoundClipFlattening:
             tree = ET.parse(out)
             ref_clips = tree.findall('.//ref-clip')
             assert len(ref_clips) >= 1, "ref-clip should be preserved"
+            assert exp.omitted == []
         finally:
             os.unlink(src)
             os.unlink(out)

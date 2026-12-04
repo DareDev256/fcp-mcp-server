@@ -204,6 +204,7 @@ class FCPXMLParser:
                 ),
                 'frameDuration': frame_dur,
                 'frameRate': rate,
+                'declaredRate': rate if fmt.get('frameDuration') else None,
             }
             # Fallback only, for a sequence naming an unresolvable format. The
             # sequence resolves its OWN format in _parse_project, which wins.
@@ -316,7 +317,8 @@ class FCPXMLParser:
             duration = parse_seconds(asset.get('duration'))
         except ValueError:
             return None
-        size = self.formats.get(asset.get('format', ''), {}).get('declaredSize')
+        fmt = self.formats.get(asset.get('format', ''), {})
+        size = fmt.get('declaredSize')
         src = asset.get('src', '').split('?', 1)[0].lower()
         still = asset.get('hasVideo', True) and (
             duration == 0 or src.endswith(_STILL_EXTENSIONS)
@@ -332,6 +334,8 @@ class FCPXMLParser:
             still=bool(still),
             has_video=bool(asset.get('hasVideo', True)) and elem.tag != 'audio',
             has_audio=bool(asset.get('declaresAudio')) and not still and elem.tag != 'video',
+            rate=None if still else fmt.get('declaredRate'),
+            drop_frame=elem.get('tcFormat') == 'DF',
         )
 
     @staticmethod
