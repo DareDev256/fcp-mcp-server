@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-04
+
+New operations only: no existing call returns anything different.
+
 ### Added
 - **`edit.copy_filters`**: copy the video effects Final Cut wrote on one clip onto other clips, exactly as
   written, replacing a target's existing effect of the same kind unless `replace: false`. Final Cut keeps a
