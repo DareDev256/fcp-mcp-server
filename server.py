@@ -4974,7 +4974,11 @@ async def _journaled(tool: str, action: str, arguments: dict, handler) -> Sequen
     input_path = filepath if isinstance(filepath, str) else None
     token = _journal.begin(tool, action, arguments, input_path)
     try:
-        result = await handler(arguments)
+        # The project guard owns this argument. Action schemas can stay strict.
+        handler_args = arguments
+        if "expected_sha256" in arguments:
+            handler_args = {key: value for key, value in arguments.items() if key != "expected_sha256"}
+        result = await handler(handler_args)
     finally:
         written = _journal.finish(token)
     # Every write answers with the hash of what it wrote, so the model can

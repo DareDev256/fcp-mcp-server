@@ -147,6 +147,9 @@ def list_effects() -> List[Dict[str, str]]:
 CLIP_TAGS = ('clip', 'asset-clip', 'video', 'ref-clip')
 CLIP_AND_AUDIO_TAGS = ('clip', 'asset-clip', 'video', 'audio', 'ref-clip')
 SPINE_ELEMENT_TAGS = ('clip', 'asset-clip', 'video', 'audio', 'gap', 'transition', 'ref-clip')
+# FCPXML 1.14 spine items that can directly host an anchored asset-clip.
+_AUDIO_ANCHOR_HOST_TAGS = ('audio', 'video', 'clip', 'title', 'mc-clip', 'ref-clip',
+                           'sync-clip', 'asset-clip', 'gap', 'live-drawing')
 # Tags that can hang off a spine element as a connected clip. Wider than
 # CLIP_TAGS because titles and connected audio are lane-bearing too, and
 # matches ``parser._CONNECTED_CLIP_TAGS``.
@@ -154,6 +157,11 @@ CONNECTED_CLIP_TAGS = ('asset-clip', 'clip', 'video', 'audio', 'title', 'ref-cli
 # A connected storyline: <spine lane="N" offset="..."> in Apple's DTD, plus the
 # invented <storyline> that 0.32 and earlier read (``parser._CONNECTED_STORYLINE_TAGS``).
 CONNECTED_STORYLINE_TAGS = ('spine', 'storyline')
+
+
+def _active_story_item(element: ET.Element) -> ET.Element:
+    """An audition's first child is the active take, followed by alternatives."""
+    return element[0] if element.tag == 'audition' and len(element) else element
 
 
 def _exact(seconds: Fraction) -> TimeValue:
@@ -235,6 +243,8 @@ def _sanitize_xml_value(value: str, max_length: int = _MAX_MARKER_NAME_LENGTH) -
 #    audio-channel-source*, (filter-video|filter-video-mask)*, filter-audio*,
 #    metadata?)
 _ASSET_CLIP_CHILD_ORDER = [
+    # Title text and title/video/live-drawing parameters precede the note.
+    'param', 'text', 'text-style-def',
     'note',
     'conform-rate', 'timeMap',
     'object-tracker',
@@ -246,6 +256,7 @@ _ASSET_CLIP_CHILD_ORDER = [
     # FCPXML 1.15, <video> only: after every other video intrinsic. <video>
     # takes no volume or panner, so ranking it here is right for it.
     'adjust-natural-motion-blur',
+    'mc-source',
     # anchor items (connected clips, titles, etc.)
     'audio', 'video', 'clip', 'title', 'caption',
     'mc-clip', 'ref-clip', 'sync-clip', 'asset-clip', 'audition', 'spine',
@@ -254,10 +265,10 @@ _ASSET_CLIP_CHILD_ORDER = [
     'marker', 'chapter-marker', 'rating', 'keyword', 'analysis-marker',
     'hidden-clip-marker',
     # trailing
-    'audio-channel-source',
+    'audio-channel-source', 'audio-role-source', 'sync-source',
     'filter-video', 'filter-video-mask',
     'filter-audio',
-    'metadata',
+    'metadata', 'reserved',
 ]
 
 # Build a priority lookup: tag → index for fast comparison
@@ -2638,8 +2649,9 @@ class FCPXMLModifier:
         spine = self._get_spine()
         total = Fraction(0)
         for child in spine:
-            if child.tag in SPINE_ELEMENT_TAGS:
-                total += parse_seconds(child.get('duration', '0s'))
+            item = _active_story_item(child)
+            if item.tag in _AUDIO_ANCHOR_HOST_TAGS or item.tag == 'transition':
+                total += parse_seconds(item.get('duration'))
         return _exact(total)
 
     # ========================================================================
@@ -3542,6 +3554,8 @@ class FCPXMLModifier:
         Returns:
             The created audio clip element.
         """
+        if isinstance(lane, bool) or not isinstance(lane, int) or lane == 0:
+            raise ValueError("lane must be a nonzero integer for anchored audio")
         parent = self._require_clip(parent_clip_id)
 
         # Resolve or create asset
@@ -3641,11 +3655,19 @@ class FCPXMLModifier:
         # 14 minutes in) because the index keeps the last element per name.
         from .clip_edits import paths as _paths
         spine = self._get_spine()
-        first_clip = next((c for c in spine if c.tag in ('asset-clip', 'clip', 'ref-clip', 'mc-clip',
-                                                           'sync-clip', 'video', 'audio', 'title', 'gap')), None)
-        if first_clip is None:
+        for opener in spine:
+            first_clip = _active_story_item(opener)
+            if first_clip.tag in _AUDIO_ANCHOR_HOST_TAGS:
+                break
+        else:
             raise ValueError("No clips in spine to attach music bed to")
         first_clip_id = next(p for p, e in _paths(self.root)[0].items() if e is first_clip)
+
+        # A leading transition can start before the first clip, but cannot
+        # host the bed. Measure back from the clip to cover the transition.
+        host_offset = parse_seconds(opener.get('offset') or spine[0].get('offset'))
+        opening_offset = parse_seconds(spine[0].get('offset') or opener.get('offset'))
+        offset = _exact(min(Fraction(0), opening_offset - host_offset)).to_fcpxml()
 
         # Calculate full timeline duration if not specified
         if not duration:
@@ -3654,7 +3676,7 @@ class FCPXMLModifier:
         return self.add_audio_clip(
             parent_clip_id=first_clip_id,
             asset_id=asset_id,
-            offset="0s",
+            offset=offset,
             duration=duration,
             role=role,
             lane=lane,

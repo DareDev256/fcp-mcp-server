@@ -15,6 +15,10 @@
   And `lane` was ignored. Now: the first storyline clip by position, the project's own sequence, and the
   lane asked for. `_timeline_duration` reads the project's sequence first, which also corrects
   `batch_add_markers` and `import_beat_markers` on files with compound clips.
+- Music beds use DTD-safe child order on titles, multicam clips, and other opening clips.
+  They start with the active take of an opening audition and cover leading transitions.
+- `edit.add_audio` checks new audio sources against the configured read roots and requires a nonzero integer lane.
+- Project rename and other clip edits accept a matching `expected_sha256` through the shared project guard.
 
 ## [0.38.0] - 2026-12-04
 

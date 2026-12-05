@@ -69,24 +69,34 @@ async def handle_add_audio(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
     filepath, output_path, modifier = srv._setup_modifier(arguments, "_audio")
 
+    asset_id = arguments.get("asset_id")
+    src = arguments.get("src")
+    if src and not (asset_id and asset_id in modifier.resources):
+        if not isinstance(src, str):
+            raise ValueError("src must be a nonempty path without null bytes")
+        src = srv.media_src_to_path(src)
+        if not src or "\x00" in src:
+            raise ValueError("src must be a nonempty path without null bytes")
+        srv._enforce_read_roots(src, "Media path")
+
     parent_clip_id = arguments.get("parent_clip_id")
     if parent_clip_id:
         modifier.add_audio_clip(
             parent_clip_id=parent_clip_id,
-            asset_id=arguments.get("asset_id"),
+            asset_id=asset_id,
             offset=arguments.get("offset", "0s"),
             duration=arguments.get("duration"),
             role=arguments.get("role", "dialogue"),
             lane=arguments.get("lane", -1),
-            src=arguments.get("src"),
+            src=src,
         )
         action = f"Added audio clip to '{parent_clip_id}'"
     else:
         modifier.add_music_bed(
-            asset_id=arguments.get("asset_id"),
+            asset_id=asset_id,
             duration=arguments.get("duration"),
             role=arguments.get("role", "music"),
-            src=arguments.get("src"),
+            src=src,
             lane=arguments.get("lane", -1),
         )
         action = "Added music bed spanning full timeline"
