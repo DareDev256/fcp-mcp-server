@@ -2117,11 +2117,11 @@ class FCPXMLModifier:
             try:
                 source = entry.resolve()
             except (OSError, RuntimeError) as exc:
-                raise ValueError(f"Cannot resolve bundle sidecar {relative}") from exc
+                raise ValueError(f"Cannot resolve bundle sidecar: {relative}") from exc
             if not source.is_relative_to(root):
-                raise ValueError(f"Bundle sidecar {relative} resolves outside the source bundle")
+                raise ValueError(f"Bundle sidecar resolves outside the source bundle: {relative}")
             if source in ancestors:
-                raise ValueError(f"Bundle sidecar {relative} creates a directory cycle")
+                raise ValueError(f"Bundle sidecar makes a directory cycle: {relative}")
             yield relative, source
             if source.is_dir():
                 for child in source.iterdir():
