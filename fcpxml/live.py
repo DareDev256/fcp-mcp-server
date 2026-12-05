@@ -333,7 +333,7 @@ def _import_ready_copy(
         # A re-push refreshes the earlier copy in place. A sidecar left over
         # from it is inert, since Final Cut only reads the data files the new
         # Info.fcpxml points at.
-        dest.mkdir(exist_ok=True)
+        dest.mkdir(parents=True, exist_ok=True)
         FCPXMLModifier._copy_bundle_sidecars(path, dest)
     inject_import_options(
         str(_document_of(path)),

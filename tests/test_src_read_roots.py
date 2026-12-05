@@ -198,3 +198,11 @@ def test_push_keeps_internal_links_and_can_repeat(box, sent):
     copy = root / "in_import.fcpxmld"
     assert (copy / "tracking" / "alias.bin").read_bytes() == b"synthetic"
     assert "library location" in (copy / "Info.fcpxml").read_text() and len(sent) == 2
+
+
+def test_push_creates_the_missing_parent_of_a_bundle_copy(box, sent):
+    root, _ = box
+    copy = root / "new" / "staging" / "out.fcpxmld"
+    live.push_to_fcp(str(_bundle(root)), library_location=str(root / "T.fcpbundle"),
+                     import_copy_path=str(copy), verify=False)
+    assert (copy / "Info.fcpxml").is_file() and len(sent) == 1
