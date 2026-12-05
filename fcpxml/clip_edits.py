@@ -439,3 +439,97 @@ def set_custom_lut(root: ET.Element, clip_paths: List[str], reference: str,
         clip.insert(index, lut)
         report.append({"clip_path": p, "name": clip.get("name")})
     return report
+
+
+def set_project_name(root: ET.Element, name: str, new_uid: bool = True, project: Optional[str] = None) -> dict:
+    """Rename a project, and by default give it a fresh uid.
+
+    Final Cut matches an imported project to the library's by uid: an edited export that keeps the old name and
+    uid imports looking like the old version. *project* picks one by its current name when the file holds several.
+    """
+    import uuid
+    if not isinstance(name, str) or not name.strip() or any(c in name for c in "/:\x00"):
+        raise ValueError("name must be a nonempty project name without / or :")
+    projects = [p for p in root.iter("project") if project is None or p.get("name") == project]
+    if len(projects) != 1:
+        raise ValueError(f"Found {plural(len(projects), 'project')}{' named ' + repr(project) if project else ''}; pass project to pick one")
+    target = projects[0]
+    before = {"name": target.get("name"), "uid": target.get("uid")}
+    target.set("name", name.strip())
+    if new_uid:
+        target.set("uid", str(uuid.uuid4()).upper())
+    return {"previous": before, "name": target.get("name"), "uid": target.get("uid")}
+
+
+def _split_duration(clip: ET.Element, assets: dict, label: str) -> Fraction:
+    try:
+        if clip.get("duration"):
+            return _t(clip.get("duration"))
+        asset = assets.get(clip.get("ref")) if clip.tag == "asset-clip" else None
+        if asset is not None and asset.get("duration"):
+            # Implicit: what is left of the media after the clip's own in-point.
+            used = _t(clip.get("start")) - _t(asset.get("start")) if clip.get("start") else Fraction(0)
+            return _t(asset.get("duration")) - used
+    except (ValueError, ZeroDivisionError) as exc:
+        raise ValueError(f"Cannot determine {label} duration: {exc}") from exc
+    raise ValueError(f"Cannot determine {label} duration")
+
+
+def set_split_edit(root: ET.Element, clip_path: str, audio_lead: int = 0, audio_lag: int = 0) -> dict:
+    """Make a split edit on a primary-storyline clip: its audio starts *audio_lead* frames before its picture
+    (a J-cut, the next scene heard first) and/or runs *audio_lag* frames past it (an L-cut).
+
+    Written the way Final Cut exports a split edit: ``audioStart`` and ``audioDuration`` on the clip, in its
+    local time, overlapping the neighbouring clip's audio. Pass 0 and 0 to remove a split. The picture cut, the
+    clip's length and every other clip stay where they are. Refused when the source has no media there (handle),
+    when the overlap would run past the neighbouring clip, and on retimed clips (local time is not source time).
+    """
+    from .rational import format_exact_seconds
+    for name, value in (("audio_lead", audio_lead), ("audio_lag", audio_lag)):
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 300:
+            raise ValueError(f"{name} must be a whole number of frames, 0..300")
+    _, parents = paths(root)
+    clip = resolve(root, clip_path, tags=("asset-clip",))
+    spine = parents.get(clip)
+    sequence = parents.get(spine) if spine is not None else None
+    if spine is None or spine.tag != "spine" or sequence is None or sequence.tag != "sequence" or clip.get("lane"):
+        raise ValueError(f"{clip_path} is not on a sequence's primary storyline")
+    if clip.find("timeMap") is not None:
+        raise ValueError(f"{clip_path} is retimed; a split edit on a retimed clip is not supported")
+    assets = _assets(root)
+    asset = assets.get(clip.get("ref"))
+    if asset is None or asset.get("hasAudio") != "1" or clip.get("srcEnable") == "video":
+        raise ValueError(f"{clip_path} has no audio to split")
+    formats = {f.get("id"): f for f in root.iter("format")}
+    fmt = formats.get(sequence.get("format"))
+    if fmt is None or not fmt.get("frameDuration"):
+        raise ValueError("The sequence's frameDuration is required")
+    frame = _t(fmt.get("frameDuration"))
+    start = _t(clip.get("start"))
+    lead, lag = audio_lead * frame, audio_lag * frame
+    media_start = _t(asset.get("start"))
+    before = {"audioStart": clip.get("audioStart"), "audioDuration": clip.get("audioDuration")}
+    if lead or lag:
+        duration = _split_duration(clip, assets, "target clip")
+        media_end = media_start + _t(asset.get("duration")) if asset.get("duration") else None
+        if start - lead < media_start:
+            raise ValueError(f"Only {float(start - media_start):.3f}s of media before the in-point; "
+                             f"a {audio_lead}-frame lead needs {float(lead):.3f}s")
+        if media_end is not None and start + duration + lag > media_end:
+            raise ValueError(f"Only {float(media_end - start - duration):.3f}s of media after the out-point; "
+                             f"a {audio_lag}-frame lag needs {float(lag):.3f}s")
+        # A neighbouring audition is as long as its active take, its first child.
+        siblings = [c[0] if c.tag == "audition" and len(c) else c
+                    for c in spine if c.tag != "transition" and c.get("lane") is None]
+        i = siblings.index(clip)
+        if lead and (i == 0 or lead >= _split_duration(siblings[i - 1], assets, "preceding clip")):
+            raise ValueError("The lead would run past the start of the clip before it")
+        if lag and (i + 1 >= len(siblings) or lag >= _split_duration(siblings[i + 1], assets, "following clip")):
+            raise ValueError("The lag would run past the end of the clip after it")
+        clip.set("audioStart", format_exact_seconds(start - lead))
+        clip.set("audioDuration", format_exact_seconds(duration + lead + lag))
+    else:
+        clip.attrib.pop("audioStart", None)
+        clip.attrib.pop("audioDuration", None)
+    return {"clip_path": clip_path, "name": clip.get("name"), "audio_lead_frames": audio_lead, "audio_lag_frames": audio_lag,
+            "audioStart": clip.get("audioStart"), "audioDuration": clip.get("audioDuration"), "previous": before}

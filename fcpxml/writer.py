@@ -147,6 +147,9 @@ def list_effects() -> List[Dict[str, str]]:
 CLIP_TAGS = ('clip', 'asset-clip', 'video', 'ref-clip')
 CLIP_AND_AUDIO_TAGS = ('clip', 'asset-clip', 'video', 'audio', 'ref-clip')
 SPINE_ELEMENT_TAGS = ('clip', 'asset-clip', 'video', 'audio', 'gap', 'transition', 'ref-clip')
+# FCPXML 1.14 spine items that can directly host an anchored asset-clip.
+_AUDIO_ANCHOR_HOST_TAGS = ('audio', 'video', 'clip', 'title', 'mc-clip', 'ref-clip',
+                           'sync-clip', 'asset-clip', 'gap', 'live-drawing')
 # Tags that can hang off a spine element as a connected clip. Wider than
 # CLIP_TAGS because titles and connected audio are lane-bearing too, and
 # matches ``parser._CONNECTED_CLIP_TAGS``.
@@ -154,6 +157,11 @@ CONNECTED_CLIP_TAGS = ('asset-clip', 'clip', 'video', 'audio', 'title', 'ref-cli
 # A connected storyline: <spine lane="N" offset="..."> in Apple's DTD, plus the
 # invented <storyline> that 0.32 and earlier read (``parser._CONNECTED_STORYLINE_TAGS``).
 CONNECTED_STORYLINE_TAGS = ('spine', 'storyline')
+
+
+def _active_story_item(element: ET.Element) -> ET.Element:
+    """An audition's first child is the active take, followed by alternatives."""
+    return element[0] if element.tag == 'audition' and len(element) else element
 
 
 def _exact(seconds: Fraction) -> TimeValue:
@@ -235,6 +243,8 @@ def _sanitize_xml_value(value: str, max_length: int = _MAX_MARKER_NAME_LENGTH) -
 #    audio-channel-source*, (filter-video|filter-video-mask)*, filter-audio*,
 #    metadata?)
 _ASSET_CLIP_CHILD_ORDER = [
+    # Title text and title/video/live-drawing parameters precede the note.
+    'param', 'text', 'text-style-def',
     'note',
     'conform-rate', 'timeMap',
     'object-tracker',
@@ -246,6 +256,7 @@ _ASSET_CLIP_CHILD_ORDER = [
     # FCPXML 1.15, <video> only: after every other video intrinsic. <video>
     # takes no volume or panner, so ranking it here is right for it.
     'adjust-natural-motion-blur',
+    'mc-source',
     # anchor items (connected clips, titles, etc.)
     'audio', 'video', 'clip', 'title', 'caption',
     'mc-clip', 'ref-clip', 'sync-clip', 'asset-clip', 'audition', 'spine',
@@ -254,10 +265,10 @@ _ASSET_CLIP_CHILD_ORDER = [
     'marker', 'chapter-marker', 'rating', 'keyword', 'analysis-marker',
     'hidden-clip-marker',
     # trailing
-    'audio-channel-source',
+    'audio-channel-source', 'audio-role-source', 'sync-source',
     'filter-video', 'filter-video-mask',
     'filter-audio',
-    'metadata',
+    'metadata', 'reserved',
 ]
 
 # Build a priority lookup: tag → index for fast comparison
@@ -557,6 +568,32 @@ def _enforce_standard_timebases(root: ET.Element) -> None:
                     pass  # Skip unparseable values
 
 
+def _for_version(root: ET.Element) -> ET.Element:
+    """*root* as its declared version spells assets.
+
+    ``<media-rep>`` arrived in FCPXML 1.9; earlier DTDs require ``asset@src``.
+    New assets are built with ``<media-rep>``, so an older document gets them
+    rewritten in a copy, leaving the tree being edited as it is.
+    """
+    version = re.fullmatch(r"1\.(\d+)", root.get("version") or "")
+    if not version or int(version.group(1)) >= 9 or root.find(".//asset/media-rep") is None:
+        return root
+    root = copy.deepcopy(root)
+    for asset in root.iter("asset"):
+        reps = asset.findall("media-rep")
+        if not reps:
+            continue
+        original = next((r for r in reps if r.get("kind", "original-media") == "original-media"), reps[0])
+        if not asset.get("src"):
+            asset.set("src", original.get("src", ""))
+        bookmark = original.find("bookmark")
+        for rep in reps:
+            asset.remove(rep)
+        if bookmark is not None and asset.find("bookmark") is None:
+            asset.insert(0, bookmark)
+    return root
+
+
 def write_fcpxml(
     root: ET.Element,
     filepath: str,
@@ -597,7 +634,7 @@ def write_fcpxml(
 
     from .safe_xml import serialize_xml
 
-    return serialize_xml(root, filepath, doctype='<!DOCTYPE fcpxml>')
+    return serialize_xml(_for_version(root), filepath, doctype='<!DOCTYPE fcpxml>')
 
 
 # ============================================================================
@@ -2088,11 +2125,17 @@ class FCPXMLModifier:
             out = Path(output_path)
 
         if out.suffix.lower() == '.fcpxmld':
-            out.mkdir(exist_ok=True)
-            if (
+            copies = (
                 self.bundle_dir is not None
                 and self.bundle_dir.resolve() != out.resolve()
-            ):
+            )
+            if copies:
+                # Refuse before anything exists at the output path.
+                self._check_bundle_sidecars(self.bundle_dir)
+            # A save in place writes only the document.
+            self._check_bundle_destination(out, None if copies else out / 'Info.fcpxml')
+            out.mkdir(exist_ok=True)
+            if copies:
                 self._copy_bundle_sidecars(self.bundle_dir, out)
             write_fcpxml(self.root, str(out / 'Info.fcpxml'))
             return str(out)
@@ -2100,22 +2143,73 @@ class FCPXMLModifier:
         return write_fcpxml(self.root, str(out))
 
     @staticmethod
-    def _copy_bundle_sidecars(src_bundle: Path, dst_bundle: Path) -> None:
+    def _walk_bundle_sidecars(src_bundle: Path):
+        """Yield ``(relative_path, resolved_source)`` for every sidecar, parents first.
+
+        Sidecars are all bundle members except ``Info.fcpxml`` itself. Symlinks
+        are followed only while they resolve inside the bundle: anything else
+        would copy a file from outside the read sandbox into the output.
+        """
+        root = src_bundle.resolve()
+
+        def walk(entry: Path, relative: Path, ancestors: frozenset):
+            try:
+                source = entry.resolve()
+            except (OSError, RuntimeError) as exc:
+                raise ValueError(f"Cannot resolve bundle sidecar: {relative}") from exc
+            if not source.is_relative_to(root):
+                raise ValueError(f"Bundle sidecar resolves outside the source bundle: {relative}")
+            if source in ancestors:
+                raise ValueError(f"Bundle sidecar makes a directory cycle: {relative}")
+            yield relative, source
+            if source.is_dir():
+                for child in source.iterdir():
+                    yield from walk(child, relative / child.name, ancestors | {source})
+
+        for entry in root.iterdir():
+            if entry.name != 'Info.fcpxml':
+                yield from walk(entry, Path(entry.name), frozenset({root}))
+
+    @classmethod
+    def _check_bundle_sidecars(cls, src_bundle: Path) -> None:
+        for _ in cls._walk_bundle_sidecars(src_bundle):
+            pass
+
+    @staticmethod
+    def _check_bundle_destination(dst_bundle: Path, only: Optional[Path] = None) -> None:
+        """Refuse to write into *dst_bundle* through a symlink.
+
+        Writing through one changes a different file. With *only* (a save in
+        place, which writes just the document) that one file may link within
+        its bundle. Without it sidecars are about to be copied in: copies
+        never hold links, so neither the destination nor any member may be one.
+        """
+        if only is not None:
+            if only.is_symlink() and not only.resolve().is_relative_to(dst_bundle.resolve()):
+                raise ValueError(f"The bundle's document is a symlink that leaves it: {only}")
+            return
+        if dst_bundle.is_symlink():
+            raise ValueError(f"The destination bundle is a symlink: {dst_bundle}")
+        if dst_bundle.is_dir():
+            for entry in dst_bundle.rglob('*'):
+                if entry.is_symlink():
+                    raise ValueError(f"The destination bundle has a symlink; remove it first: {entry}")
+
+    @classmethod
+    def _copy_bundle_sidecars(cls, src_bundle: Path, dst_bundle: Path) -> None:
         """Copy every sidecar entry of *src_bundle* into *dst_bundle*.
 
-        Sidecars are all bundle members except ``Info.fcpxml`` itself —
-        e.g. the external data files that ``locator``/``dataLocator``
+        These are e.g. the external data files that ``locator``/``dataLocator``
         elements reference for object tracking and Cinematic mode.
         """
         import shutil
-        for entry in src_bundle.iterdir():
-            if entry.name == 'Info.fcpxml':
-                continue
-            target = dst_bundle / entry.name
-            if entry.is_dir():
-                shutil.copytree(entry, target, dirs_exist_ok=True)
+
+        for relative, source in cls._walk_bundle_sidecars(src_bundle):
+            target = dst_bundle / relative
+            if source.is_dir():
+                target.mkdir(exist_ok=True)
             else:
-                shutil.copy2(entry, target)
+                shutil.copy2(source, target)
 
     # ========================================================================
     # MEDIA RELINK
@@ -2612,8 +2706,12 @@ class FCPXMLModifier:
                 duration = self._parse_time(duration_str)
                 current_offset = current_offset + duration
 
-    def _timeline_duration(self) -> 'TimeValue':
+    def _timeline_duration(self, count_implicit: bool = False) -> 'TimeValue':
         """Return the total timeline duration as a TimeValue.
+
+        With *count_implicit*, an ``<asset-clip>`` that states no duration
+        counts the media left after its in-point, and one whose length cannot
+        be known is refused. Without it such a clip counts as nothing.
 
         Reads from the ``<sequence>`` element when available, falling back
         to summing all spine element durations.  Extracted from
@@ -2626,7 +2724,11 @@ class FCPXMLModifier:
         timeline that does not exist — so ``import_beat_markers`` let beats
         past the end through and then failed to place them.
         """
-        sequence = self.root.find('.//sequence')
+        # The project's own sequence: a compound clip's <media><sequence> comes
+        # first in <resources>, and its length is not the timeline's.
+        sequence = self.root.find('.//project/sequence')
+        if sequence is None:
+            sequence = self.root.find('.//sequence')
         if sequence is not None:
             dur_str = sequence.get('duration')
             if dur_str:
@@ -2634,9 +2736,26 @@ class FCPXMLModifier:
         spine = self._get_spine()
         total = Fraction(0)
         for child in spine:
-            if child.tag in SPINE_ELEMENT_TAGS:
-                total += parse_seconds(child.get('duration', '0s'))
+            item = _active_story_item(child)
+            if count_implicit and item.tag == 'asset-clip' and not item.get('duration'):
+                total += self._implicit_duration(item)
+            elif item.tag in _AUDIO_ANCHOR_HOST_TAGS or item.tag == 'transition':
+                total += parse_seconds(item.get('duration'))
         return _exact(total)
+
+    def _implicit_duration(self, clip: ET.Element) -> Fraction:
+        """The length of an ``<asset-clip>`` that states none: its media from
+        the clip's in-point on. Refused when the asset states no length either,
+        because counting it as nothing shortens the timeline silently."""
+        asset = self.resources.get(clip.get('ref', ''), {}).get('element')
+        if asset is None or not asset.get('duration'):
+            raise ValueError(
+                f"Cannot measure the timeline: clip '{clip.get('name', '')}' and its asset state no duration. "
+                "Pass duration."
+            )
+        origin = parse_seconds(asset.get('start') or '0s')
+        used = parse_seconds(clip.get('start')) - origin if clip.get('start') else Fraction(0)
+        return parse_seconds(asset.get('duration')) - used
 
     # ========================================================================
     # TRANSITION OPERATIONS
@@ -3538,6 +3657,8 @@ class FCPXMLModifier:
         Returns:
             The created audio clip element.
         """
+        if isinstance(lane, bool) or not isinstance(lane, int) or lane == 0:
+            raise ValueError("lane must be a nonzero integer for anchored audio")
         parent = self._require_clip(parent_clip_id)
 
         # Resolve or create asset
@@ -3616,8 +3737,9 @@ class FCPXMLModifier:
         duration: Optional[str] = None,
         role: str = "music",
         src: Optional[str] = None,
+        lane: int = -1,
     ) -> ET.Element:
-        """Add a music bed spanning the full timeline at lane -1.
+        """Add a music bed spanning the full timeline (lane -1 unless *lane* says otherwise).
 
         Convenience method: attaches to the first spine clip and spans
         the full timeline duration.
@@ -3631,29 +3753,36 @@ class FCPXMLModifier:
         Returns:
             The created music bed clip element.
         """
+        # The FIRST clip of the storyline by position. Looking it up through the
+        # name index picked the last clip of a repeated name (a bed attached
+        # 14 minutes in) because the index keeps the last element per name.
+        from .clip_edits import paths as _paths
         spine = self._get_spine()
-        first_clip = None
-        first_clip_id = None
-        for clip_id, clip in self.clips.items():
-            if clip in list(spine):
-                first_clip = clip
-                first_clip_id = clip_id
+        for opener in spine:
+            first_clip = _active_story_item(opener)
+            if first_clip.tag in _AUDIO_ANCHOR_HOST_TAGS:
                 break
-
-        if first_clip is None:
+        else:
             raise ValueError("No clips in spine to attach music bed to")
+        first_clip_id = next(p for p, e in _paths(self.root)[0].items() if e is first_clip)
+
+        # A leading transition can start before the first clip, but cannot
+        # host the bed. Measure back from the clip to cover the transition.
+        host_offset = parse_seconds(opener.get('offset') or spine[0].get('offset'))
+        opening_offset = parse_seconds(spine[0].get('offset') or opener.get('offset'))
+        offset = _exact(min(Fraction(0), opening_offset - host_offset)).to_fcpxml()
 
         # Calculate full timeline duration if not specified
         if not duration:
-            duration = self._timeline_duration().to_fcpxml()
+            duration = self._timeline_duration(count_implicit=True).to_fcpxml()
 
         return self.add_audio_clip(
             parent_clip_id=first_clip_id,
             asset_id=asset_id,
-            offset="0s",
+            offset=offset,
             duration=duration,
             role=role,
-            lane=-1,
+            lane=lane,
             src=src,
         )
 

@@ -69,24 +69,30 @@ async def handle_add_audio(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
     filepath, output_path, modifier = srv._setup_modifier(arguments, "_audio")
 
+    asset_id = arguments.get("asset_id")
+    src = arguments.get("src")
+    if src and not (asset_id and asset_id in modifier.resources):
+        src = srv._validate_media_src(src)
+
     parent_clip_id = arguments.get("parent_clip_id")
     if parent_clip_id:
         modifier.add_audio_clip(
             parent_clip_id=parent_clip_id,
-            asset_id=arguments.get("asset_id"),
+            asset_id=asset_id,
             offset=arguments.get("offset", "0s"),
             duration=arguments.get("duration"),
             role=arguments.get("role", "dialogue"),
             lane=arguments.get("lane", -1),
-            src=arguments.get("src"),
+            src=src,
         )
         action = f"Added audio clip to '{parent_clip_id}'"
     else:
         modifier.add_music_bed(
-            asset_id=arguments.get("asset_id"),
+            asset_id=asset_id,
             duration=arguments.get("duration"),
             role=arguments.get("role", "music"),
-            src=arguments.get("src"),
+            src=src,
+            lane=arguments.get("lane", -1),
         )
         action = "Added music bed spanning full timeline"
 
@@ -152,7 +158,7 @@ async def handle_apply_template(arguments: dict) -> Sequence[TextContent]:
         if isinstance(spec_data, dict):
             clips_map[slot_name] = ClipSpec(
                 asset_id=spec_data.get("asset_id"),
-                src=spec_data.get("src"),
+                src=srv._validate_media_src(spec_data["src"]) if spec_data.get("src") else None,
                 name=spec_data.get("name", slot_name),
                 duration=spec_data.get("duration"),
             )

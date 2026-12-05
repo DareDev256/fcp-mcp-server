@@ -2,6 +2,59 @@
 
 ## [Unreleased]
 
+### Added
+- **`edit.set_project_name`**: rename the project and, by default, give it a fresh uid. Final Cut matches an
+  imported project to the library's by uid, so an edited export that keeps the old name and uid imports looking
+  like the version it came from. `project` picks one by its current name when the file holds several.
+- **`set_speed_curve(accept_fcp_export=true)`** retimes the clips of a graded Final Cut export, which it refused
+  before: every clip there carries a static Custom LUT, some carry chapter markers, Final Cut writes a constant
+  speed as two `smooth2` points, and a ramp integrated from its odd source timebase overflows the 32-bit
+  denominator. With the flag, static effects and markers keep their clip-local times (a length that would leave a
+  marker outside the clip is refused), a two-point `smooth2` map is read by its exact ends, and baked points round
+  to Final Cut's 1/120000 s tick. `list_speed_points` reports `supported_with_accept_fcp_export`. Without the flag
+  nothing changes.
+- **`edit.set_split_edit`**: a J-cut or L-cut on a primary-storyline clip. Its audio leads the picture or runs past
+  it by whole frames, written as Final Cut's `audioStart`/`audioDuration`. Cuts and lengths stay put; it needs
+  source handles, stays inside the neighbouring clip and refuses retimed clips.
+
+### Fixed
+- **A music bed (`add_audio` with no parent) lands at the start and runs the whole project.** It
+  attached to the first spine clip found through the name index, which keeps the last clip of a repeated
+  name: on a real project the bed hung off the start-up clip 14 minutes in. Its length came from the
+  first `<sequence>` in the file, which is a compound clip's when one exists (243 s instead of 16 min).
+  And `lane` was ignored. Now: the first storyline clip by position, the project's own sequence, and the
+  lane asked for. `_timeline_duration` reads the project's sequence first, which also corrects
+  `batch_add_markers` and `import_beat_markers` on files with compound clips.
+- Music beds use DTD-safe child order on titles, multicam clips, and other opening clips.
+  They start with the active take of an opening audition and cover leading transitions.
+- `edit.add_audio` checks new audio sources against the configured read roots and requires a nonzero integer lane.
+- Project rename and other clip edits accept a matching `expected_sha256` through the shared project guard.
+- A ramp map covers the whole clip on frame durations that are not a whole number of 1/120000 s ticks (47.952 fps),
+  and a very slow speed no longer collapses two points into a division by zero.
+- A trimmed export gets its media pre-roll: the clip's local start moves, and its markers, keywords, ratings and
+  keyframes move with it. Timeline position, length and source frames are unchanged.
+- A retime that would newly cut off a keyword, rating or marker range is refused.
+- `edit.set_split_edit` reads an implicit clip duration and skips transitions when finding the neighbouring clips.
+- Writing a `.fcpxmld` bundle refuses a sidecar symlink that resolves outside the source bundle.
+- With `FCP_PROJECTS_DIRS` set, `edit.insert_clip`, `edit.add_connected_clip`, `apply_template` and
+  `import_edl_json` refuse a media source outside the roots. Every media `src` is judged on the file it names:
+  `file://` URLs are decoded and `~` is expanded before the check, other URI forms are refused, and a path that
+  uses `..` is judged on where it really lands.
+- Saving a `.fcpxmld` bundle never writes through a symlink in or at the destination.
+- A retime keeps its media edges inside FCPXML's 32-bit time denominators, and never writes two points on
+  one source time at either edge.
+- New assets in an FCPXML 1.8 or earlier document are written with `asset@src`, which those versions require.
+- A music bed on a project with no sequence duration counts clips that state no duration, and is refused
+  when the length cannot be known.
+- `edit.set_split_edit` works beside an audition.
+- `deliver.push_to_fcp` refuses a `.fcpxmld` whose document or sidecar links outside the bundle, and refuses to
+  write into an earlier import copy that contains a symlink.
+- **A ramp written with `accept_fcp_export` no longer hangs Final Cut 12.3 on import.** A map that covered only
+  the visible clip, on mixed fine timebases, made Final Cut's audio retiming sample the curve past the clip's ends
+  without end (`OZSpline::sampleSplineSegments`, CPU and memory climbing). The map now runs from the media start to
+  the media end like Final Cut's own, continuing at each end's speed outside the clip, with every point on the
+  1/120000 s tick. Inside the clip nothing changes.
+
 ## [0.38.0] - 2026-12-04
 
 New operations only: no existing call returns anything different.
