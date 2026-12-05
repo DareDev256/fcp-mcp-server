@@ -20,6 +20,7 @@ raw media paths with no source project. rough_cut cannot be reused here: it
 indexes clips out of an existing FCPXML, and an EDL has none.
 """
 
+import math
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -34,7 +35,13 @@ from fcpxml.media_clock import (  # noqa: F401  (clock_lines re-exported)
     read_clock,
 )
 from fcpxml.models import TimeValue
-from fcpxml.rational import frame_duration_attr, frame_duration_seconds, nominal_fps
+from fcpxml.rational import (
+    format_seconds,
+    frame_duration_attr,
+    frame_duration_seconds,
+    nominal_fps,
+    parse_seconds,
+)
 from fcpxml.writer import _create_asset_element, write_fcpxml
 
 
@@ -198,22 +205,33 @@ def edl_to_fcpxml(
     spine = ET.SubElement(sequence, 'spine')
 
     offset = TimeValue.zero()
+    frame = frame_duration_seconds(fps)
+    reach: dict[str, Fraction] = {}  # how far into each file the clips go
     for cut, duration in zip(cuts, durations):
         # The range's in-point is FILE time, snapped to the sequence's frames
         # as before; on a timecoded file it goes onto the file's clock.
         clock = clocks[cut["source"]]
         in_point = TimeValue.from_seconds(float(cut["src_in"]), fps)
+        exact_in = Fraction(in_point.numerator, in_point.denominator)
+        end = clock.clip_start(exact_in, frame) - clock.origin + Fraction(duration.numerator, duration.denominator)
+        reach[cut["source"]] = max(reach.get(cut["source"], Fraction(0)), end)
         ET.SubElement(
             spine, 'asset-clip',
             ref=asset_ids[cut["source"]],
             offset=offset.to_fcpxml(),
             name=cut["label"],
-            start=clock.clip_start_attr(
-                Fraction(in_point.numerator, in_point.denominator), frame_duration_seconds(fps)),
+            start=clock.clip_start_attr(exact_in, frame),
             duration=duration.to_fcpxml(),
             format=format_id, tcFormat="NDF",
         )
         offset = offset + duration
+
+    # In-point and duration snap to frames separately, so a clip can end a
+    # frame past its range's snapped end: the asset has to cover the clip.
+    for asset in resources.findall('asset'):
+        source = next(s for s, i in asset_ids.items() if i == asset.get('id'))
+        if reach[source] > parse_seconds(asset.get('duration')):
+            asset.set('duration', format_seconds(math.ceil(reach[source] / frame) * frame, frame))
 
     write_fcpxml(root, out_path)
 

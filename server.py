@@ -1544,7 +1544,7 @@ def _legacy_tool_list() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "filepath": {"type": "string", "description": "Path to FCPXML file"},
-                    "checks": {"type": "array", "items": {"type": "string", "enum": ["all", "flash_frames", "gaps", "duplicates", "offsets"]}, "default": ["all"], "description": "Which checks to run"}
+                    "checks": {"type": "array", "items": {"type": "string", "enum": ["all", "flash_frames", "gaps", "duplicates", "offsets", "source_range"]}, "default": ["all"], "description": "Which checks to run"}
                 },
                 "required": ["filepath"]
             }
@@ -2438,7 +2438,7 @@ def _audio_lines(tl, filepath: str) -> str:
 
 SHORT_CHECK = {"Flash Frames": "flash", "Gaps": "gap", "Offline media": "offline",
                "Transition handles": "handles", "Duplicate frames": "duplicate frames",
-               "Frame rate and size": "format", "Media clock": "clock"}
+               "Frame rate and size": "format", "Media clock": "clock", "Source range": "range"}
 
 
 def _diagnose_line(tl) -> str:
@@ -3176,6 +3176,20 @@ def _offline_findings(tl):
     return out
 
 
+def _range_findings(tl):
+    """FAIL per use of an asset outside the media it declares (see
+    fcpxml.source_range): Final Cut has nothing to play there."""
+    nominal = max(1, int(round(tl.frame_rate)))
+    out = []
+    for f in tl.range_faults:
+        out.append(("FAIL", _proofs().frames_timecode(_fr(f.position, tl.frame_rate), nominal),
+                    f"{f.name}: {'audio ' if f.part else ''}source range "
+                    f"{_seconds_attr(f.used_start)} to {_seconds_attr(f.used_end)} is outside "
+                    f"{f.asset_name}, which holds {_seconds_attr(f.asset_start)} to "
+                    f"{_seconds_attr(f.asset_end)}{'' if f.enabled else ' (clip disabled)'}"))
+    return out
+
+
 def _format_findings(tl, probes=None):
     """[(verdict, where, text)] per media file: a frame rate that differs
     from the sequence's is retimed by Final Cut (WARN); a picture size that
@@ -3361,6 +3375,13 @@ def _diagnose(tl, checks=("all",)) -> tuple:
         row("Offline media", offline)
         if offline:
             fixes.append("Offline media: `deliver · relink_media` points the clips at the files where they are now.")
+
+    if run_all or "source_range" in checks:
+        outside = _range_findings(tl)
+        row("Source range", outside)
+        if outside:
+            fixes.append("Source range: set each clip's start and duration inside its asset's (shown above); "
+                         "if the file really is longer, the asset's start or duration is what is wrong.")
 
     if run_all or "formats" in checks:
         probes: dict = {}

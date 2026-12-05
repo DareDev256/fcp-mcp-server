@@ -54,6 +54,12 @@
   without end (`OZSpline::sampleSplineSegments`, CPU and memory climbing). The map now runs from the media start to
   the media end like Final Cut's own, continuing at each end's speed outside the clip, with every point on the
   1/120000 s tick. Inside the clip nothing changes.
+- **`diagnose` now fails a clip that points outside its media.** A new **Source range** check FAILs any
+  spine, connected, storyline or contained `asset-clip` / `video` / `audio` (split-edit audio included)
+  whose source range leaves its asset's `start`..`start + duration` by a frame or more. `start="999999s"`
+  on a 3.4 s asset used to pass every check. Time maps and rate conform are read; stills, zero-duration
+  assets, titles, generators, `mc-clip` and `ref-clip` are not judged.
+- **`generate.import_edl_json` no longer declares an asset a frame shorter than a clip drawn from it.**
 
 ## [0.38.0] - 2026-12-04
 
