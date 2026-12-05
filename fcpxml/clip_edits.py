@@ -441,6 +441,20 @@ def set_custom_lut(root: ET.Element, clip_paths: List[str], reference: str,
     return report
 
 
+def _split_duration(clip: ET.Element, assets: dict, label: str) -> Fraction:
+    try:
+        if clip.get("duration"):
+            return _t(clip.get("duration"))
+        asset = assets.get(clip.get("ref")) if clip.tag == "asset-clip" else None
+        if asset is not None and asset.get("duration"):
+            # Implicit: what is left of the media after the clip's own in-point.
+            used = _t(clip.get("start")) - _t(asset.get("start")) if clip.get("start") else Fraction(0)
+            return _t(asset.get("duration")) - used
+    except (ValueError, ZeroDivisionError) as exc:
+        raise ValueError(f"Cannot determine {label} duration: {exc}") from exc
+    raise ValueError(f"Cannot determine {label} duration")
+
+
 def set_split_edit(root: ET.Element, clip_path: str, audio_lead: int = 0, audio_lag: int = 0) -> dict:
     """Make a split edit on a primary-storyline clip: its audio starts *audio_lead* frames before its picture
     (a J-cut, the next scene heard first) and/or runs *audio_lag* frames past it (an L-cut).
@@ -454,7 +468,7 @@ def set_split_edit(root: ET.Element, clip_path: str, audio_lead: int = 0, audio_
     for name, value in (("audio_lead", audio_lead), ("audio_lag", audio_lag)):
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 300:
             raise ValueError(f"{name} must be a whole number of frames, 0..300")
-    found, parents = paths(root)
+    _, parents = paths(root)
     clip = resolve(root, clip_path, tags=("asset-clip",))
     spine = parents.get(clip)
     sequence = parents.get(spine) if spine is not None else None
@@ -462,7 +476,8 @@ def set_split_edit(root: ET.Element, clip_path: str, audio_lead: int = 0, audio_
         raise ValueError(f"{clip_path} is not on a sequence's primary storyline")
     if clip.find("timeMap") is not None:
         raise ValueError(f"{clip_path} is retimed; a split edit on a retimed clip is not supported")
-    asset = _assets(root).get(clip.get("ref"))
+    assets = _assets(root)
+    asset = assets.get(clip.get("ref"))
     if asset is None or asset.get("hasAudio") != "1" or clip.get("srcEnable") == "video":
         raise ValueError(f"{clip_path} has no audio to split")
     formats = {f.get("id"): f for f in root.iter("format")}
@@ -470,24 +485,25 @@ def set_split_edit(root: ET.Element, clip_path: str, audio_lead: int = 0, audio_
     if fmt is None or not fmt.get("frameDuration"):
         raise ValueError("The sequence's frameDuration is required")
     frame = _t(fmt.get("frameDuration"))
-    start, duration = _t(clip.get("start")), _t(clip.get("duration"))
+    start = _t(clip.get("start"))
     lead, lag = audio_lead * frame, audio_lag * frame
     media_start = _t(asset.get("start"))
-    media_end = media_start + _t(asset.get("duration")) if asset.get("duration") else None
-    if start - lead < media_start:
-        raise ValueError(f"Only {float(start - media_start):.3f}s of media before the in-point; "
-                         f"a {audio_lead}-frame lead needs {float(lead):.3f}s")
-    if media_end is not None and start + duration + lag > media_end:
-        raise ValueError(f"Only {float(media_end - start - duration):.3f}s of media after the out-point; "
-                         f"a {audio_lag}-frame lag needs {float(lag):.3f}s")
-    siblings = [c for c in spine if c.get("lane") is None]
-    i = siblings.index(clip)
-    if lead and (i == 0 or lead >= _t(siblings[i - 1].get("duration"))):
-        raise ValueError("The lead would run past the start of the clip before it")
-    if lag and (i + 1 >= len(siblings) or lag >= _t(siblings[i + 1].get("duration"))):
-        raise ValueError("The lag would run past the end of the clip after it")
     before = {"audioStart": clip.get("audioStart"), "audioDuration": clip.get("audioDuration")}
     if lead or lag:
+        duration = _split_duration(clip, assets, "target clip")
+        media_end = media_start + _t(asset.get("duration")) if asset.get("duration") else None
+        if start - lead < media_start:
+            raise ValueError(f"Only {float(start - media_start):.3f}s of media before the in-point; "
+                             f"a {audio_lead}-frame lead needs {float(lead):.3f}s")
+        if media_end is not None and start + duration + lag > media_end:
+            raise ValueError(f"Only {float(media_end - start - duration):.3f}s of media after the out-point; "
+                             f"a {audio_lag}-frame lag needs {float(lag):.3f}s")
+        siblings = [c for c in spine if c.tag != "transition" and c.get("lane") is None]
+        i = siblings.index(clip)
+        if lead and (i == 0 or lead >= _split_duration(siblings[i - 1], assets, "preceding clip")):
+            raise ValueError("The lead would run past the start of the clip before it")
+        if lag and (i + 1 >= len(siblings) or lag >= _split_duration(siblings[i + 1], assets, "following clip")):
+            raise ValueError("The lag would run past the end of the clip after it")
         clip.set("audioStart", format_exact_seconds(start - lead))
         clip.set("audioDuration", format_exact_seconds(duration + lead + lag))
     else:

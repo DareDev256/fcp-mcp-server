@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed (review of the retime and split-edit work)
+- A ramp map covers the whole clip on frame durations that are not a whole number of 1/120000 s ticks (47.952 fps),
+  and a very slow speed no longer collapses two points into a division by zero.
+- A trimmed export gets its media pre-roll: the clip's local start moves, and its markers, keywords, ratings and
+  keyframes move with it. Timeline position, length and source frames are unchanged.
+- A retime that would newly cut off a keyword, rating or marker range is refused.
+- `edit.set_split_edit` reads an implicit clip duration and skips transitions when finding the neighbouring clips.
+- Writing a `.fcpxmld` bundle refuses a sidecar symlink that resolves outside the source bundle.
+
 ### Added
 - **`set_speed_curve(accept_fcp_export=true)`** retimes the clips of a graded Final Cut export, which it refused
   before: every clip there carries a static Custom LUT, some carry chapter markers, Final Cut writes a constant

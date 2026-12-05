@@ -65,28 +65,36 @@ def _final_cut_points(points, context):
     pre-rolls and draws waveforms past the clip's ends and sampled the curve there without end. Final Cut's own
     maps run from media start to media end. Outside the clip this one continues at the speed it has at each end
     (back to the media start before, on to the media end after); inside, every point is kept, rounded to the tick.
+
+    Local times cannot be negative, so when the pre-roll needs more room than the clip's local start gives, the
+    local origin moves later by whole frames. Returns ``(points, new_local_start)``; the caller moves everything
+    else on the clip's local clock by the same amount.
     """
     def tick(v):
         return Fraction(round(v * _TICK), _TICK)
-    pts = [(tick(t), tick(v)) for t, v in points]
-    (t0, v0), (t1, v1) = pts[0], pts[1]
-    a0, a1 = context.get("asset_start"), context.get("asset_end")
-    if a0 is not None and v0 > a0:
-        speed = (v1 - v0) / (t1 - t0)
-        back = tick((v0 - a0) / speed)
-        if back <= t0:
-            pts.insert(0, (t0 - back, a0))
-        elif t0 > 0:                                   # no negative local times: reach the media start at zero
-            pts.insert(0, (Fraction(0), a0))
-    (u0, w0), (u1, w1) = pts[-2], pts[-1]
-    if a1 is not None and w1 < a1:
-        speed = (w1 - w0) / (u1 - u0)
-        pts.append((tick(u1 + (a1 - w1) / speed), tick(a1)))
-    clean = [pts[0]]
-    for t, v in pts[1:]:
-        if t > clean[-1][0] and v > clean[-1][1]:
-            clean.append((t, v))
-    return clean
+
+    frame = context["frame_duration"]
+    a0, a1 = context["asset_start"], context["asset_end"]
+    (t0, v0), (t1, v1) = points[0], points[1]
+    back = (v0 - a0) * (t1 - t0) / (v1 - v0)
+    new_start = math.ceil(back / frame) * frame if back > t0 else t0
+    moved = [(t + new_start - t0, v) for t, v in points]
+
+    def place(t, v):
+        # A frame time off the tick (47.952 fps) stays exact: rounding it could end the map before the clip.
+        return (t, min(max(tick(v), a0), a1)) if tick(t) == t else (t, v)
+
+    pts = [place(t, v) for t, v in moved]
+    if any(b[0] <= a[0] or b[1] <= a[1] for a, b in zip(pts, pts[1:])):
+        pts = moved                                    # a source span under one tick: rounding would fold points
+    # The two extensions round outward in time, so even a handle shorter than a tick gets its own point.
+    if v0 > a0:
+        pts.insert(0, (Fraction(math.floor((new_start - back) * _TICK), _TICK), a0))
+    (u0, w0), (u1, w1) = moved[-2], moved[-1]
+    if w1 < a1:
+        end = u1 + (a1 - w1) * (u1 - u0) / (w1 - w0)
+        pts.append((Fraction(math.ceil(end * _TICK), _TICK), a1))
+    return pts, new_start
 
 
 def _speed(value) -> Fraction:
@@ -384,6 +392,25 @@ class RetimeEditor:
         return LinearTimeMap(values)
 
     @staticmethod
+    def _local_shift_plan(clip, shift):
+        """Everything on a retimable clip that is written on its local clock, moved by *shift*.
+
+        ``_context`` has already refused anchored items and split audio. Durations and posterOffset are relative.
+        """
+        plan = []
+        if not shift:
+            return plan
+        for child in clip:
+            if child.tag in _MARKERS and child.get("start") is not None:
+                plan.append((child, "start", _native_time(parse_seconds(child.get("start")) + shift)))
+            elif child.tag in _ANIMATED_INTRINSICS:
+                for key in child.iter("keyframe"):
+                    if key.get("time") is None:
+                        raise ValueError("Existing intrinsic keyframe is missing its local time")
+                    plan.append((key, "time", _native_time(parse_seconds(key.get("time")) + shift)))
+        return plan
+
+    @staticmethod
     def _ripple_plan(clip, context, new_duration, ripple):
         if not isinstance(ripple, bool):
             raise ValueError("ripple must be a boolean")
@@ -449,14 +476,19 @@ class RetimeEditor:
         if source_end > context["asset_end"]:
             raise ValueError("Speed curve consumes source media beyond the available asset bounds")
         new_duration = points[-1][0]
+        old_end, new_end = context["start"] + context["duration"], context["start"] + new_duration
         for mark in clip:
             if mark.tag in _MARKERS and mark.get("start") is not None:
                 at = parse_seconds(mark.get("start"))
-                if not context["start"] <= at < context["start"] + new_duration:
+                end = at + parse_seconds(mark.get("duration"))
+                # Also a range that ended inside the clip and would now be cut off; one already past it stays.
+                if not context["start"] <= at < new_end or new_end < end <= old_end:
                     raise ValueError(f"<{mark.tag}> at {mark.get('start')} would fall outside the retimed clip")
         plan, sequence_duration, delta = self._ripple_plan(clip, context, new_duration, ripple)
         time_map = ET.Element("timeMap", preservesPitch="1" if preserve_pitch else "0", frameSampling=frame_sampling)
-        written = _final_cut_points(mapping.points, context) if accept_fcp_export else mapping.points
+        written, new_start = (_final_cut_points(mapping.points, context) if accept_fcp_export
+                              else (mapping.points, context["start"]))
+        local_plan = self._local_shift_plan(clip, new_start - context["start"])
         for time, value in written:
             ET.SubElement(time_map, "timept", time=format_exact_seconds(time), value=format_exact_seconds(value), interp="linear")
         # All input, map, source-range and ripple validation completes before mutation.
@@ -464,6 +496,10 @@ class RetimeEditor:
             clip.remove(old)
         index = next((i for i, child in enumerate(clip) if child.tag not in ("param", "note", "conform-rate")), len(clip))
         clip.insert(index, time_map)
+        if new_start != context["start"]:
+            clip.set("start", format_exact_seconds(new_start))
+        for element, attribute, time in local_plan:
+            element.set(attribute, format_exact_seconds(time))
         clip.set("duration", format_exact_seconds(new_duration))
         for sibling, offset in plan:
             sibling.set("offset", format_exact_seconds(offset))

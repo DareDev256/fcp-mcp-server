@@ -6,6 +6,7 @@ from fractions import Fraction
 import pytest
 
 from fcpxml import clip_edits
+from fcpxml.rational import parse_seconds
 from fcpxml.retime import LinearTimeMap, RetimeEditor
 from fcpxml.writer import FCPXMLModifier
 
@@ -48,11 +49,13 @@ def test_ramp_on_a_graded_marked_clip_keeps_length_and_lands_on_the_next_frame(t
     assert result["duration_change"] == "0s"
     clip = editor.modifier.root.findall(".//spine/asset-clip")[1]
     mapping = LinearTimeMap.from_element(clip.find("timeMap"))
-    assert abs(mapping.source_at(Fraction(2)) - 15) < Fraction(1, 1000)
-    assert clip.find("chapter-marker").get("start") == "1s" and clip.find("filter-video") is not None
-    # Written as Final Cut writes a map: on to the media end (60 s) on its 1/120000 s tick; this clip starts at local
-    # zero, so it cannot reach back to the media start without a negative local time and starts at its in-point
-    assert mapping.points[0] == (0, 5) and mapping.points[-1][1] == 60
+    # This clip started at local zero, 5 s into the media, so its local origin moves to make room for the pre-roll.
+    start = parse_seconds(clip.get("start"))
+    assert start > 0 and (start * 30).denominator == 1
+    assert mapping.source_at(start) == 5 and abs(mapping.source_at(start + 2) - 15) < Fraction(1, 1000)
+    assert parse_seconds(clip.find("chapter-marker").get("start")) - start == 1 and clip.find("filter-video") is not None
+    # Written as Final Cut writes a map: from the media start to the media end (60 s), every point on its 1/120000 s tick.
+    assert mapping.points[0][1] == 0 and mapping.points[-1][1] == 60
     assert all((t * 120000).denominator == 1 and (v * 120000).denominator == 1 for t, v in mapping.points)
 
 
