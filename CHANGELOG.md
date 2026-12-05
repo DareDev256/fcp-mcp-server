@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+- **`set_speed_curve(accept_fcp_export=true)`** retimes the clips of a graded Final Cut export, which it refused
+  before: every clip there carries a static Custom LUT, some carry chapter markers, Final Cut writes a constant
+  speed as two `smooth2` points, and a ramp integrated from its odd source timebase overflows the 32-bit
+  denominator. With the flag, static effects and markers keep their clip-local times (a length that would leave a
+  marker outside the clip is refused), a two-point `smooth2` map is read by its exact ends, and baked points round
+  to Final Cut's 1/120000 s tick. `list_speed_points` reports `supported_with_accept_fcp_export`. Without the flag
+  nothing changes.
+- **`edit.set_split_edit`**: a J-cut or L-cut on a primary-storyline clip. Its audio leads the picture or runs past
+  it by whole frames, written as Final Cut's `audioStart`/`audioDuration`. Cuts and lengths stay put; it needs
+  source handles, stays inside the neighbouring clip and refuses retimed clips.
+
+### Fixed
+- **A ramp written with `accept_fcp_export` no longer hangs Final Cut 12.3 on import.** A map that covered only
+  the visible clip, on mixed fine timebases, made Final Cut's audio retiming sample the curve past the clip's ends
+  without end (`OZSpline::sampleSplineSegments`, CPU and memory climbing). The map now runs from the media start to
+  the media end like Final Cut's own, continuing at each end's speed outside the clip, with every point on the
+  1/120000 s tick. Inside the clip nothing changes.
+
 ## [0.38.0] - 2026-12-04
 
 New operations only: no existing call returns anything different.

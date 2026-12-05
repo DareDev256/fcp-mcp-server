@@ -95,6 +95,19 @@ ACTION_SCHEMAS = {
             "output_path": _OUTPUT,
         },
     },
+    "set_split_edit": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "clip_path"],
+        "properties": {
+            "filepath": _FILE,
+            "clip_path": _CLIP_PATH,
+            "audio_lead": {"type": "integer", "minimum": 0, "maximum": 300, "default": 0,
+                           "description": "Frames the clip's audio starts before its picture (J-cut)."},
+            "audio_lag": {"type": "integer", "minimum": 0, "maximum": 300, "default": 0,
+                          "description": "Frames the clip's audio runs past its picture (L-cut). 0 and 0 removes a split."},
+            "output_path": _OUTPUT,
+        },
+    },
     "replace_media": {
         "type": "object", "additionalProperties": False,
         "required": ["filepath", "clip_path", "src"],
@@ -128,6 +141,11 @@ _DESCRIPTIONS = {
         "in the timeline is reused, or pass lut_id. A LUT Final Cut never loaded gets a placeholder and shows Offline "
         "until chosen once; export and run again. Replaces an existing Custom LUT. "
         "Writes a new file after available Apple DTD validation."
+    ),
+    "set_split_edit": (
+        "Split edit on a primary-storyline clip: its audio leads its picture (J-cut) and/or trails it (L-cut) by "
+        "whole frames, written as Final Cut's audioStart/audioDuration. Cuts and lengths stay put; needs source "
+        "handles and refuses retimed clips. Writes a new file after available Apple DTD validation."
     ),
     "replace_media": (
         "Point one asset-clip at a new media file while keeping its place, length, in-point, speed, volume, fades, "
@@ -242,3 +260,9 @@ async def handle_set_custom_lut(arguments: dict) -> list:
                  "Placeholder id: Final Cut shows this LUT Offline. Choose the .cube once in any clip's Custom LUT, "
                  "export, and run set_custom_lut again on that export to give every clip Final Cut's id.")})
     return result
+
+
+async def handle_set_split_edit(arguments: dict) -> list:
+    return await _write(arguments, "set_split_edit", "_split",
+                        lambda modifier: clip_edits.set_split_edit(modifier.root, arguments["clip_path"],
+                                                                   arguments.get("audio_lead", 0), arguments.get("audio_lag", 0)))
