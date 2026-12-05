@@ -36,6 +36,12 @@
 - A retime that would newly cut off a keyword, rating or marker range is refused.
 - `edit.set_split_edit` reads an implicit clip duration and skips transitions when finding the neighbouring clips.
 - Writing a `.fcpxmld` bundle refuses a sidecar symlink that resolves outside the source bundle.
+- With `FCP_PROJECTS_DIRS` set, `edit.insert_clip`, `edit.add_connected_clip`, `apply_template` and
+  `import_edl_json` refuse a media source outside the roots. Every media `src` is judged on the file it names:
+  `file://` URLs are decoded and `~` is expanded before the check, other URI forms are refused, and a path that
+  uses `..` is judged on where it really lands.
+- `deliver.push_to_fcp` refuses a `.fcpxmld` whose document or sidecar links outside the bundle, and refuses to
+  write into an earlier import copy that contains a symlink.
 - **A ramp written with `accept_fcp_export` no longer hangs Final Cut 12.3 on import.** A map that covered only
   the visible clip, on mixed fine timebases, made Final Cut's audio retiming sample the curve past the clip's ends
   without end (`OZSpline::sampleSplineSegments`, CPU and memory climbing). The map now runs from the media start to

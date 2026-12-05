@@ -72,12 +72,7 @@ async def handle_add_audio(arguments: dict) -> Sequence[TextContent]:
     asset_id = arguments.get("asset_id")
     src = arguments.get("src")
     if src and not (asset_id and asset_id in modifier.resources):
-        if not isinstance(src, str):
-            raise ValueError("src must be a nonempty path without null bytes")
-        src = srv.media_src_to_path(src)
-        if not src or "\x00" in src:
-            raise ValueError("src must be a nonempty path without null bytes")
-        srv._enforce_read_roots(src, "Media path")
+        src = srv._validate_media_src(src)
 
     parent_clip_id = arguments.get("parent_clip_id")
     if parent_clip_id:
@@ -163,7 +158,7 @@ async def handle_apply_template(arguments: dict) -> Sequence[TextContent]:
         if isinstance(spec_data, dict):
             clips_map[slot_name] = ClipSpec(
                 asset_id=spec_data.get("asset_id"),
-                src=spec_data.get("src"),
+                src=srv._validate_media_src(spec_data["src"]) if spec_data.get("src") else None,
                 name=spec_data.get("name", slot_name),
                 duration=spec_data.get("duration"),
             )

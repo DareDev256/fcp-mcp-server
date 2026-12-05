@@ -25,7 +25,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from fcpxml.media_clock import (  # noqa: F401  (clock_lines re-exported)
     MediaClock,
@@ -115,6 +115,7 @@ def edl_to_fcpxml(
     name: str = "EDL Import",
     width: int = 1920,
     height: int = 1080,
+    check_source: Optional[Callable[[str], object]] = None,
 ) -> dict:
     """Write an FCPXML timeline from an edl.json payload.
 
@@ -134,6 +135,10 @@ def edl_to_fcpxml(
     if base_dir is None:
         base_dir = str(Path(out_path).parent)
     cuts = parse_edl(data, base_dir=base_dir)
+    if check_source is not None:
+        # Before any source is opened for its clock.
+        for cut in cuts:
+            check_source(cut["source"])
 
     root = ET.Element('fcpxml', version='1.13')
     resources = ET.SubElement(root, 'resources')

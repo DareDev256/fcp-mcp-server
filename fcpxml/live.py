@@ -57,7 +57,6 @@ already running; ``list_fcp_libraries`` checks first and declines to
 launch, while ``push_to_fcp`` launching FCP is the point.
 """
 
-import shutil
 import subprocess
 import tempfile
 import time
@@ -68,6 +67,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from fcpxml.words import noun
 
 from .words import plural
+from .writer import FCPXMLModifier
 
 _OSASCRIPT_TIMEOUT_SECONDS = 120  # FCP cold-launch + import can be slow
 _FCP_BUNDLE_ID = "com.apple.FinalCut"
@@ -323,10 +323,18 @@ def _import_ready_copy(
             raise ValueError(
                 f"import_copy_path for a bundle must end in .fcpxmld: {dest}"
             )
-        # dirs_exist_ok: a re-push refreshes the earlier copy in place. A
-        # sidecar left over from it is inert, since Final Cut only reads the
-        # data files the new Info.fcpxml points at.
-        shutil.copytree(path, dest, dirs_exist_ok=True)
+        if not (path / "Info.fcpxml").resolve().is_relative_to(path.resolve()):
+            raise ValueError("Info.fcpxml resolves outside the source bundle")
+        FCPXMLModifier._check_bundle_sidecars(path)
+        # A copy made here never holds a link, so one in the way was planted
+        # and writing through it would change a file somewhere else.
+        if dest.is_symlink() or any(p.is_symlink() for p in dest.rglob("*")):
+            raise ValueError(f"The existing import copy contains a symlink; remove it first: {dest}")
+        # A re-push refreshes the earlier copy in place. A sidecar left over
+        # from it is inert, since Final Cut only reads the data files the new
+        # Info.fcpxml points at.
+        dest.mkdir(exist_ok=True)
+        FCPXMLModifier._copy_bundle_sidecars(path, dest)
     inject_import_options(
         str(_document_of(path)),
         str(_document_of(dest)),

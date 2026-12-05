@@ -225,13 +225,10 @@ async def handle_set_audio_enhancements(arguments: dict) -> list:
 
 
 async def handle_replace_media(arguments: dict) -> list:
-    src = arguments.get("src")
-    if not isinstance(src, str) or not src or "\x00" in src:
-        raise ValueError("src must be a nonempty path without null bytes")
     # Same sandbox as every read: media outside FCP_PROJECTS_DIRS is refused when it is set.
-    _common.tools.server_module()._enforce_read_roots(src, "Media path")
+    src = _common.tools.server_module()._validate_media_src(arguments.get("src"))
     return await _write(arguments, "replace_media", "_replaced",
-                        lambda modifier: clip_edits.replace_media(modifier, arguments["clip_path"], arguments["src"]))
+                        lambda modifier: clip_edits.replace_media(modifier, arguments["clip_path"], src))
 
 
 async def handle_edit_markers(arguments: dict) -> list:

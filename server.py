@@ -277,7 +277,9 @@ def _within_any_root(filepath: str, roots: Sequence[str]) -> bool:
     and a symlink that points *into* a root from outside still passes on its
     target, judged on where it lands.
     """
-    if _is_within_roots(_lexical_path(filepath), roots):
+    # The lexical shortcut collapses "..", but opening the file does not: after
+    # a symlink, "root/link/../x" reads outside. Judge those on the target only.
+    if ".." not in Path(filepath).parts and _is_within_roots(_lexical_path(filepath), roots):
         return True
     try:
         return _is_within_roots(Path(filepath).resolve(), roots)
@@ -301,6 +303,33 @@ def _enforce_read_roots(filepath: str, what: str) -> None:
         f"under any of {os.pathsep.join(roots)}. "
         f"Add its directory to FCP_PROJECTS_DIRS to allow it."
     )
+
+
+# Two characters or more, so a Windows drive letter is not read as a scheme.
+_URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
+
+
+def _validate_media_src(src: object, what: str = "Media path") -> str:
+    """The path a caller's media ``src`` names, confined to ``READ_ROOTS``.
+
+    The check has to judge the file that will be used: a ``file://`` URL is
+    decoded and ``~`` expanded first, because either one checked as a literal
+    string looks like a relative path. Any other URI (``file:/x``, ``https:``)
+    is passed through unchanged with no roots, and refused with them.
+    """
+    if not isinstance(src, str) or not src or "\x00" in src:
+        raise ValueError("src must be a nonempty path without null bytes")
+    if not src.startswith("file://") and _URI_SCHEME.match(src):
+        if READ_ROOTS:
+            raise ValueError(
+                f"{what} escapes the allowed roots: give a file path or a file:// URL, not {src}"
+            )
+        return src
+    path = os.path.expanduser(media_src_to_path(src))
+    if not path or "\x00" in path:
+        raise ValueError("src must be a nonempty path without null bytes")
+    _enforce_read_roots(path, what)
+    return path
 
 
 def _validate_filepath(filepath: str, allowed_extensions: tuple[str, ...] | None = None) -> str:
@@ -2865,6 +2894,7 @@ async def handle_split_clip(arguments: dict) -> Sequence[TextContent]:
 
 
 async def handle_insert_clip(arguments: dict) -> Sequence[TextContent]:
+    src = _validate_media_src(arguments["src"]) if arguments.get("src") else None
     filepath, output_path, modifier = _setup_modifier(arguments)
     new_clip = modifier.insert_clip(
         asset_id=arguments.get("asset_id"),
@@ -2874,7 +2904,7 @@ async def handle_insert_clip(arguments: dict) -> Sequence[TextContent]:
         in_point=arguments.get("in_point"),
         out_point=arguments.get("out_point"),
         ripple=arguments.get("ripple", True),
-        src=arguments.get("src"),
+        src=src,
     )
     modifier.save(output_path)
     clip_name = new_clip.get('name', 'Unknown')
@@ -3977,6 +4007,7 @@ async def handle_list_connected_clips(arguments: dict) -> Sequence[TextContent]:
 
 
 async def handle_add_connected_clip(arguments: dict) -> Sequence[TextContent]:
+    src = _validate_media_src(arguments["src"]) if arguments.get("src") else None
     filepath, output_path, modifier = _setup_modifier(arguments)
     modifier.add_connected_clip(
         parent_clip_id=arguments["parent_clip_id"],
@@ -3985,7 +4016,7 @@ async def handle_add_connected_clip(arguments: dict) -> Sequence[TextContent]:
         offset=arguments.get("offset", "0s"),
         duration=arguments.get("duration"),
         lane=arguments.get("lane", 1),
-        src=arguments.get("src"),
+        src=src,
     )
     modifier.save(output_path)
     from fcpxml.media_clock import clock_lines
@@ -4397,6 +4428,7 @@ async def handle_import_edl_json(arguments: dict) -> Sequence[TextContent]:
             base_dir=str(Path(path).parent),
             fps=float(arguments.get("fps", 24.0)),
             name=arguments.get("name", "EDL Import"),
+            check_source=_validate_media_src,
         )
     except EDLValidationError as exc:
         return _text_result(f"Invalid EDL: {exc}")
