@@ -106,6 +106,19 @@ ACTION_SCHEMAS = {
             "output_path": _OUTPUT,
         },
     },
+    "set_split_edit": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "clip_path"],
+        "properties": {
+            "filepath": _FILE,
+            "clip_path": _CLIP_PATH,
+            "audio_lead": {"type": "integer", "minimum": 0, "maximum": 300, "default": 0,
+                           "description": "J-cut: frames the audio starts early."},
+            "audio_lag": {"type": "integer", "minimum": 0, "maximum": 300, "default": 0,
+                          "description": "L-cut: frames the audio runs late. 0 and 0 removes a split."},
+            "output_path": _OUTPUT,
+        },
+    },
     "replace_media": {
         "type": "object", "additionalProperties": False,
         "required": ["filepath", "clip_path", "src"],
@@ -144,6 +157,11 @@ _DESCRIPTIONS = {
         "Rename the project and, by default, give it a fresh uid: Final Cut matches an imported project by uid, so an "
         "edited export that keeps the old name and uid looks like the old version. project picks one by current name. "
         "Writes a new file after available Apple DTD validation."
+    ),
+    "set_split_edit": (
+        "Split edit on a primary-storyline clip: its audio leads its picture (J-cut) and/or trails it (L-cut) by "
+        "whole frames, written as Final Cut's audioStart/audioDuration. Cuts and lengths stay put; needs source "
+        "handles and refuses retimed clips. Writes a new file after available Apple DTD validation."
     ),
     "replace_media": (
         "Point one asset-clip at a new media file while keeping its place, length, in-point, speed, volume, fades, "
@@ -264,3 +282,9 @@ async def handle_set_project_name(arguments: dict) -> list:
     return await _write(arguments, "set_project_name", "_named",
                         lambda modifier: clip_edits.set_project_name(modifier.root, arguments["name"],
                                                                      arguments.get("new_uid", True), arguments.get("project")))
+
+
+async def handle_set_split_edit(arguments: dict) -> list:
+    return await _write(arguments, "set_split_edit", "_split",
+                        lambda modifier: clip_edits.set_split_edit(modifier.root, arguments["clip_path"],
+                                                                   arguments.get("audio_lead", 0), arguments.get("audio_lag", 0)))

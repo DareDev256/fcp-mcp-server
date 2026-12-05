@@ -4180,6 +4180,7 @@ from tools.clip_edits import (  # noqa: E402
     handle_set_audio_enhancements,
     handle_set_custom_lut,
     handle_set_project_name,
+    handle_set_split_edit,
 )
 from tools.keyframes import (  # noqa: E402
     handle_batch_keyframes,
@@ -4431,6 +4432,7 @@ TOOL_HANDLERS = {
     "copy_filters": handle_copy_filters,
     "set_custom_lut": handle_set_custom_lut,
     "set_project_name": handle_set_project_name,
+    "set_split_edit": handle_set_split_edit,
     "set_animation_curve": handle_set_animation_curve,
     "delete_keyframes": handle_delete_keyframes,
     "batch_keyframes": handle_batch_keyframes,
@@ -4567,8 +4569,7 @@ TOOL_GROUPS: dict[str, dict] = {
             "fix_flash_frames", "remove_silence_candidates", "remove_media_silence",
             "set_keyframes", "delete_keyframes", "batch_keyframes", "set_animation_curve",
             "set_speed_curve", "reset_speed", "set_audio_enhancements", "replace_media",
-            "copy_filters", "set_custom_lut",
-            "set_project_name",
+            "copy_filters", "set_custom_lut", "set_project_name", "set_split_edit",
         ],
     },
     "mark": {

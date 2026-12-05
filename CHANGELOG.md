@@ -6,6 +6,16 @@
 - **`edit.set_project_name`**: rename the project and, by default, give it a fresh uid. Final Cut matches an
   imported project to the library's by uid, so an edited export that keeps the old name and uid imports looking
   like the version it came from. `project` picks one by its current name when the file holds several.
+- **`set_speed_curve(accept_fcp_export=true)`** retimes the clips of a graded Final Cut export, which it refused
+  before: every clip there carries a static Custom LUT, some carry chapter markers, Final Cut writes a constant
+  speed as two `smooth2` points, and a ramp integrated from its odd source timebase overflows the 32-bit
+  denominator. With the flag, static effects and markers keep their clip-local times (a length that would leave a
+  marker outside the clip is refused), a two-point `smooth2` map is read by its exact ends, and baked points round
+  to Final Cut's 1/120000 s tick. `list_speed_points` reports `supported_with_accept_fcp_export`. Without the flag
+  nothing changes.
+- **`edit.set_split_edit`**: a J-cut or L-cut on a primary-storyline clip. Its audio leads the picture or runs past
+  it by whole frames, written as Final Cut's `audioStart`/`audioDuration`. Cuts and lengths stay put; it needs
+  source handles, stays inside the neighbouring clip and refuses retimed clips.
 
 ### Fixed
 - **A music bed (`add_audio` with no parent) lands at the start and runs the whole project.** It
@@ -19,6 +29,18 @@
   They start with the active take of an opening audition and cover leading transitions.
 - `edit.add_audio` checks new audio sources against the configured read roots and requires a nonzero integer lane.
 - Project rename and other clip edits accept a matching `expected_sha256` through the shared project guard.
+- A ramp map covers the whole clip on frame durations that are not a whole number of 1/120000 s ticks (47.952 fps),
+  and a very slow speed no longer collapses two points into a division by zero.
+- A trimmed export gets its media pre-roll: the clip's local start moves, and its markers, keywords, ratings and
+  keyframes move with it. Timeline position, length and source frames are unchanged.
+- A retime that would newly cut off a keyword, rating or marker range is refused.
+- `edit.set_split_edit` reads an implicit clip duration and skips transitions when finding the neighbouring clips.
+- Writing a `.fcpxmld` bundle refuses a sidecar symlink that resolves outside the source bundle.
+- **A ramp written with `accept_fcp_export` no longer hangs Final Cut 12.3 on import.** A map that covered only
+  the visible clip, on mixed fine timebases, made Final Cut's audio retiming sample the curve past the clip's ends
+  without end (`OZSpline::sampleSplineSegments`, CPU and memory climbing). The map now runs from the media start to
+  the media end like Final Cut's own, continuing at each end's speed outside the clip, with every point on the
+  1/120000 s tick. Inside the clip nothing changes.
 
 ## [0.38.0] - 2026-12-04
 

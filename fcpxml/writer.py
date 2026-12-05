@@ -2099,11 +2099,15 @@ class FCPXMLModifier:
             out = Path(output_path)
 
         if out.suffix.lower() == '.fcpxmld':
-            out.mkdir(exist_ok=True)
-            if (
+            copies = (
                 self.bundle_dir is not None
                 and self.bundle_dir.resolve() != out.resolve()
-            ):
+            )
+            if copies:
+                # Refuse before anything exists at the output path.
+                self._check_bundle_sidecars(self.bundle_dir)
+            out.mkdir(exist_ok=True)
+            if copies:
                 self._copy_bundle_sidecars(self.bundle_dir, out)
             write_fcpxml(self.root, str(out / 'Info.fcpxml'))
             return str(out)
@@ -2111,22 +2115,53 @@ class FCPXMLModifier:
         return write_fcpxml(self.root, str(out))
 
     @staticmethod
-    def _copy_bundle_sidecars(src_bundle: Path, dst_bundle: Path) -> None:
+    def _walk_bundle_sidecars(src_bundle: Path):
+        """Yield ``(relative_path, resolved_source)`` for every sidecar, parents first.
+
+        Sidecars are all bundle members except ``Info.fcpxml`` itself. Symlinks
+        are followed only while they resolve inside the bundle: anything else
+        would copy a file from outside the read sandbox into the output.
+        """
+        root = src_bundle.resolve()
+
+        def walk(entry: Path, relative: Path, ancestors: frozenset):
+            try:
+                source = entry.resolve()
+            except (OSError, RuntimeError) as exc:
+                raise ValueError(f"Cannot resolve bundle sidecar: {relative}") from exc
+            if not source.is_relative_to(root):
+                raise ValueError(f"Bundle sidecar resolves outside the source bundle: {relative}")
+            if source in ancestors:
+                raise ValueError(f"Bundle sidecar makes a directory cycle: {relative}")
+            yield relative, source
+            if source.is_dir():
+                for child in source.iterdir():
+                    yield from walk(child, relative / child.name, ancestors | {source})
+
+        for entry in root.iterdir():
+            if entry.name != 'Info.fcpxml':
+                yield from walk(entry, Path(entry.name), frozenset({root}))
+
+    @classmethod
+    def _check_bundle_sidecars(cls, src_bundle: Path) -> None:
+        for _ in cls._walk_bundle_sidecars(src_bundle):
+            pass
+
+    @classmethod
+    def _copy_bundle_sidecars(cls, src_bundle: Path, dst_bundle: Path) -> None:
         """Copy every sidecar entry of *src_bundle* into *dst_bundle*.
 
-        Sidecars are all bundle members except ``Info.fcpxml`` itself —
-        e.g. the external data files that ``locator``/``dataLocator``
+        These are e.g. the external data files that ``locator``/``dataLocator``
         elements reference for object tracking and Cinematic mode.
         """
         import shutil
-        for entry in src_bundle.iterdir():
-            if entry.name == 'Info.fcpxml':
-                continue
-            target = dst_bundle / entry.name
-            if entry.is_dir():
-                shutil.copytree(entry, target, dirs_exist_ok=True)
+
+        for relative, source in cls._walk_bundle_sidecars(src_bundle):
+            target = dst_bundle / relative
+            if source.is_dir():
+                target.mkdir(exist_ok=True)
             else:
-                shutil.copy2(entry, target)
+                shutil.copy2(source, target)
 
     # ========================================================================
     # MEDIA RELINK
