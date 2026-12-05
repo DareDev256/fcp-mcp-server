@@ -73,8 +73,12 @@ def _final_cut_points(points, context):
     def tick(v):
         return Fraction(round(v * _TICK), _TICK)
 
+    def edge(v, inward):
+        # asset start + duration on two odd timebases can need more than 32 bits.
+        return v if _representable(v) == v else Fraction(inward(v * _TICK), _TICK)
+
     frame = context["frame_duration"]
-    a0, a1 = context["asset_start"], context["asset_end"]
+    a0, a1 = edge(context["asset_start"], math.ceil), edge(context["asset_end"], math.floor)
     (t0, v0), (t1, v1) = points[0], points[1]
     back = (v0 - a0) * (t1 - t0) / (v1 - v0)
     new_start = math.ceil(back / frame) * frame if back > t0 else t0
@@ -88,10 +92,11 @@ def _final_cut_points(points, context):
     if any(b[0] <= a[0] or b[1] <= a[1] for a, b in zip(pts, pts[1:])):
         pts = moved                                    # a source span under one tick: rounding would fold points
     # The two extensions round outward in time, so even a handle shorter than a tick gets its own point.
-    if v0 > a0:
+    # No extension when rounding already put the end point on the media edge: two points on one source time.
+    if v0 > a0 and pts[0][1] > a0:
         pts.insert(0, (Fraction(math.floor((new_start - back) * _TICK), _TICK), a0))
     (u0, w0), (u1, w1) = moved[-2], moved[-1]
-    if w1 < a1:
+    if w1 < a1 and pts[-1][1] < a1:
         end = u1 + (a1 - w1) * (u1 - u0) / (w1 - w0)
         pts.append((Fraction(math.ceil(end * _TICK), _TICK), a1))
     return pts, new_start

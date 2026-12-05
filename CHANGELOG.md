@@ -40,6 +40,13 @@
   `import_edl_json` refuse a media source outside the roots. Every media `src` is judged on the file it names:
   `file://` URLs are decoded and `~` is expanded before the check, other URI forms are refused, and a path that
   uses `..` is judged on where it really lands.
+- Saving a `.fcpxmld` bundle never writes through a symlink in or at the destination.
+- A retime keeps its media edges inside FCPXML's 32-bit time denominators, and never writes two points on
+  one source time at either edge.
+- New assets in an FCPXML 1.8 or earlier document are written with `asset@src`, which those versions require.
+- A music bed on a project with no sequence duration counts clips that state no duration, and is refused
+  when the length cannot be known.
+- `edit.set_split_edit` works beside an audition.
 - `deliver.push_to_fcp` refuses a `.fcpxmld` whose document or sidecar links outside the bundle, and refuses to
   write into an earlier import copy that contains a symlink.
 - **A ramp written with `accept_fcp_export` no longer hangs Final Cut 12.3 on import.** A map that covered only

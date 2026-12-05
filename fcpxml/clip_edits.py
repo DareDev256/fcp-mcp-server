@@ -518,7 +518,9 @@ def set_split_edit(root: ET.Element, clip_path: str, audio_lead: int = 0, audio_
         if media_end is not None and start + duration + lag > media_end:
             raise ValueError(f"Only {float(media_end - start - duration):.3f}s of media after the out-point; "
                              f"a {audio_lag}-frame lag needs {float(lag):.3f}s")
-        siblings = [c for c in spine if c.tag != "transition" and c.get("lane") is None]
+        # A neighbouring audition is as long as its active take, its first child.
+        siblings = [c[0] if c.tag == "audition" and len(c) else c
+                    for c in spine if c.tag != "transition" and c.get("lane") is None]
         i = siblings.index(clip)
         if lead and (i == 0 or lead >= _split_duration(siblings[i - 1], assets, "preceding clip")):
             raise ValueError("The lead would run past the start of the clip before it")

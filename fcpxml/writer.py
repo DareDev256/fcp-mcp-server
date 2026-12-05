@@ -568,6 +568,32 @@ def _enforce_standard_timebases(root: ET.Element) -> None:
                     pass  # Skip unparseable values
 
 
+def _for_version(root: ET.Element) -> ET.Element:
+    """*root* as its declared version spells assets.
+
+    ``<media-rep>`` arrived in FCPXML 1.9; earlier DTDs require ``asset@src``.
+    New assets are built with ``<media-rep>``, so an older document gets them
+    rewritten in a copy, leaving the tree being edited as it is.
+    """
+    version = re.fullmatch(r"1\.(\d+)", root.get("version") or "")
+    if not version or int(version.group(1)) >= 9 or root.find(".//asset/media-rep") is None:
+        return root
+    root = copy.deepcopy(root)
+    for asset in root.iter("asset"):
+        reps = asset.findall("media-rep")
+        if not reps:
+            continue
+        original = next((r for r in reps if r.get("kind", "original-media") == "original-media"), reps[0])
+        if not asset.get("src"):
+            asset.set("src", original.get("src", ""))
+        bookmark = original.find("bookmark")
+        for rep in reps:
+            asset.remove(rep)
+        if bookmark is not None and asset.find("bookmark") is None:
+            asset.insert(0, bookmark)
+    return root
+
+
 def write_fcpxml(
     root: ET.Element,
     filepath: str,
@@ -608,7 +634,7 @@ def write_fcpxml(
 
     from .safe_xml import serialize_xml
 
-    return serialize_xml(root, filepath, doctype='<!DOCTYPE fcpxml>')
+    return serialize_xml(_for_version(root), filepath, doctype='<!DOCTYPE fcpxml>')
 
 
 # ============================================================================
@@ -2106,6 +2132,8 @@ class FCPXMLModifier:
             if copies:
                 # Refuse before anything exists at the output path.
                 self._check_bundle_sidecars(self.bundle_dir)
+            # A save in place writes only the document.
+            self._check_bundle_destination(out, None if copies else out / 'Info.fcpxml')
             out.mkdir(exist_ok=True)
             if copies:
                 self._copy_bundle_sidecars(self.bundle_dir, out)
@@ -2146,6 +2174,26 @@ class FCPXMLModifier:
     def _check_bundle_sidecars(cls, src_bundle: Path) -> None:
         for _ in cls._walk_bundle_sidecars(src_bundle):
             pass
+
+    @staticmethod
+    def _check_bundle_destination(dst_bundle: Path, only: Optional[Path] = None) -> None:
+        """Refuse to write into *dst_bundle* through a symlink.
+
+        Writing through one changes a different file. With *only* (a save in
+        place, which writes just the document) that one file may link within
+        its bundle. Without it sidecars are about to be copied in: copies
+        never hold links, so neither the destination nor any member may be one.
+        """
+        if only is not None:
+            if only.is_symlink() and not only.resolve().is_relative_to(dst_bundle.resolve()):
+                raise ValueError(f"The bundle's document is a symlink that leaves it: {only}")
+            return
+        if dst_bundle.is_symlink():
+            raise ValueError(f"The destination bundle is a symlink: {dst_bundle}")
+        if dst_bundle.is_dir():
+            for entry in dst_bundle.rglob('*'):
+                if entry.is_symlink():
+                    raise ValueError(f"The destination bundle has a symlink; remove it first: {entry}")
 
     @classmethod
     def _copy_bundle_sidecars(cls, src_bundle: Path, dst_bundle: Path) -> None:
@@ -2658,8 +2706,12 @@ class FCPXMLModifier:
                 duration = self._parse_time(duration_str)
                 current_offset = current_offset + duration
 
-    def _timeline_duration(self) -> 'TimeValue':
+    def _timeline_duration(self, count_implicit: bool = False) -> 'TimeValue':
         """Return the total timeline duration as a TimeValue.
+
+        With *count_implicit*, an ``<asset-clip>`` that states no duration
+        counts the media left after its in-point, and one whose length cannot
+        be known is refused. Without it such a clip counts as nothing.
 
         Reads from the ``<sequence>`` element when available, falling back
         to summing all spine element durations.  Extracted from
@@ -2685,9 +2737,25 @@ class FCPXMLModifier:
         total = Fraction(0)
         for child in spine:
             item = _active_story_item(child)
-            if item.tag in _AUDIO_ANCHOR_HOST_TAGS or item.tag == 'transition':
+            if count_implicit and item.tag == 'asset-clip' and not item.get('duration'):
+                total += self._implicit_duration(item)
+            elif item.tag in _AUDIO_ANCHOR_HOST_TAGS or item.tag == 'transition':
                 total += parse_seconds(item.get('duration'))
         return _exact(total)
+
+    def _implicit_duration(self, clip: ET.Element) -> Fraction:
+        """The length of an ``<asset-clip>`` that states none: its media from
+        the clip's in-point on. Refused when the asset states no length either,
+        because counting it as nothing shortens the timeline silently."""
+        asset = self.resources.get(clip.get('ref', ''), {}).get('element')
+        if asset is None or not asset.get('duration'):
+            raise ValueError(
+                f"Cannot measure the timeline: clip '{clip.get('name', '')}' and its asset state no duration. "
+                "Pass duration."
+            )
+        origin = parse_seconds(asset.get('start') or '0s')
+        used = parse_seconds(clip.get('start')) - origin if clip.get('start') else Fraction(0)
+        return parse_seconds(asset.get('duration')) - used
 
     # ========================================================================
     # TRANSITION OPERATIONS
@@ -3706,7 +3774,7 @@ class FCPXMLModifier:
 
         # Calculate full timeline duration if not specified
         if not duration:
-            duration = self._timeline_duration().to_fcpxml()
+            duration = self._timeline_duration(count_implicit=True).to_fcpxml()
 
         return self.add_audio_clip(
             parent_clip_id=first_clip_id,

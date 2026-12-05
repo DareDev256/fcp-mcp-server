@@ -326,10 +326,7 @@ def _import_ready_copy(
         if not (path / "Info.fcpxml").resolve().is_relative_to(path.resolve()):
             raise ValueError("Info.fcpxml resolves outside the source bundle")
         FCPXMLModifier._check_bundle_sidecars(path)
-        # A copy made here never holds a link, so one in the way was planted
-        # and writing through it would change a file somewhere else.
-        if dest.is_symlink() or any(p.is_symlink() for p in dest.rglob("*")):
-            raise ValueError(f"The existing import copy contains a symlink; remove it first: {dest}")
+        FCPXMLModifier._check_bundle_destination(dest)
         # A re-push refreshes the earlier copy in place. A sidecar left over
         # from it is inert, since Final Cut only reads the data files the new
         # Info.fcpxml points at.
