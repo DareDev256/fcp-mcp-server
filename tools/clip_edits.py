@@ -95,6 +95,17 @@ ACTION_SCHEMAS = {
             "output_path": _OUTPUT,
         },
     },
+    "set_project_name": {
+        "type": "object", "additionalProperties": False,
+        "required": ["filepath", "name"],
+        "properties": {
+            "filepath": _FILE,
+            "name": {"type": "string"},
+            "new_uid": {"type": "boolean", "default": True},
+            "project": {"type": "string"},
+            "output_path": _OUTPUT,
+        },
+    },
     "replace_media": {
         "type": "object", "additionalProperties": False,
         "required": ["filepath", "clip_path", "src"],
@@ -127,6 +138,11 @@ _DESCRIPTIONS = {
         "Final Cut resolves a LUT by its own id (not the file's MD5): the id it already wrote for a LUT of this name "
         "in the timeline is reused, or pass lut_id. A LUT Final Cut never loaded gets a placeholder and shows Offline "
         "until chosen once; export and run again. Replaces an existing Custom LUT. "
+        "Writes a new file after available Apple DTD validation."
+    ),
+    "set_project_name": (
+        "Rename the project and, by default, give it a fresh uid: Final Cut matches an imported project by uid, so an "
+        "edited export that keeps the old name and uid looks like the old version. project picks one by current name. "
         "Writes a new file after available Apple DTD validation."
     ),
     "replace_media": (
@@ -242,3 +258,9 @@ async def handle_set_custom_lut(arguments: dict) -> list:
                  "Placeholder id: Final Cut shows this LUT Offline. Choose the .cube once in any clip's Custom LUT, "
                  "export, and run set_custom_lut again on that export to give every clip Final Cut's id.")})
     return result
+
+
+async def handle_set_project_name(arguments: dict) -> list:
+    return await _write(arguments, "set_project_name", "_named",
+                        lambda modifier: clip_edits.set_project_name(modifier.root, arguments["name"],
+                                                                     arguments.get("new_uid", True), arguments.get("project")))

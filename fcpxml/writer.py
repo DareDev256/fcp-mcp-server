@@ -2626,7 +2626,11 @@ class FCPXMLModifier:
         timeline that does not exist — so ``import_beat_markers`` let beats
         past the end through and then failed to place them.
         """
-        sequence = self.root.find('.//sequence')
+        # The project's own sequence: a compound clip's <media><sequence> comes
+        # first in <resources>, and its length is not the timeline's.
+        sequence = self.root.find('.//project/sequence')
+        if sequence is None:
+            sequence = self.root.find('.//sequence')
         if sequence is not None:
             dur_str = sequence.get('duration')
             if dur_str:
@@ -3616,8 +3620,9 @@ class FCPXMLModifier:
         duration: Optional[str] = None,
         role: str = "music",
         src: Optional[str] = None,
+        lane: int = -1,
     ) -> ET.Element:
-        """Add a music bed spanning the full timeline at lane -1.
+        """Add a music bed spanning the full timeline (lane -1 unless *lane* says otherwise).
 
         Convenience method: attaches to the first spine clip and spans
         the full timeline duration.
@@ -3631,17 +3636,16 @@ class FCPXMLModifier:
         Returns:
             The created music bed clip element.
         """
+        # The FIRST clip of the storyline by position. Looking it up through the
+        # name index picked the last clip of a repeated name (a bed attached
+        # 14 minutes in) because the index keeps the last element per name.
+        from .clip_edits import paths as _paths
         spine = self._get_spine()
-        first_clip = None
-        first_clip_id = None
-        for clip_id, clip in self.clips.items():
-            if clip in list(spine):
-                first_clip = clip
-                first_clip_id = clip_id
-                break
-
+        first_clip = next((c for c in spine if c.tag in ('asset-clip', 'clip', 'ref-clip', 'mc-clip',
+                                                           'sync-clip', 'video', 'audio', 'title', 'gap')), None)
         if first_clip is None:
             raise ValueError("No clips in spine to attach music bed to")
+        first_clip_id = next(p for p, e in _paths(self.root)[0].items() if e is first_clip)
 
         # Calculate full timeline duration if not specified
         if not duration:
@@ -3653,7 +3657,7 @@ class FCPXMLModifier:
             offset="0s",
             duration=duration,
             role=role,
-            lane=-1,
+            lane=lane,
             src=src,
         )
 

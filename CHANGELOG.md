@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+- **`edit.set_project_name`**: rename the project and, by default, give it a fresh uid. Final Cut matches an
+  imported project to the library's by uid, so an edited export that keeps the old name and uid imports looking
+  like the version it came from. `project` picks one by its current name when the file holds several.
+
+### Fixed
+- **A music bed (`add_audio` with no parent) lands at the start and runs the whole project.** It
+  attached to the first spine clip found through the name index, which keeps the last clip of a repeated
+  name: on a real project the bed hung off the start-up clip 14 minutes in. Its length came from the
+  first `<sequence>` in the file, which is a compound clip's when one exists (243 s instead of 16 min).
+  And `lane` was ignored. Now: the first storyline clip by position, the project's own sequence, and the
+  lane asked for. `_timeline_duration` reads the project's sequence first, which also corrects
+  `batch_add_markers` and `import_beat_markers` on files with compound clips.
+
 ## [0.38.0] - 2026-12-04
 
 New operations only: no existing call returns anything different.

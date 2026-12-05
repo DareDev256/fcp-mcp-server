@@ -87,6 +87,7 @@ async def handle_add_audio(arguments: dict) -> Sequence[TextContent]:
             duration=arguments.get("duration"),
             role=arguments.get("role", "music"),
             src=arguments.get("src"),
+            lane=arguments.get("lane", -1),
         )
         action = "Added music bed spanning full timeline"
 
