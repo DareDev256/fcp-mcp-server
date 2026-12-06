@@ -3553,12 +3553,21 @@ class FCPXMLModifier:
             **extra,
         )
 
+        # A sequence that ended where its spine ended still does after the
+        # insert. Checked before the insert: _ripple_from_index alone can't
+        # tell, because by then the new clip already overlaps the next one.
+        sequence = self._sequence_of(spine)
+        tight = sequence is not None and self._spine_span(spine) == self._parse_time(
+            sequence.get('duration', '0s'))
+
         # Insert into spine
         spine.insert(insert_index, new_clip)
 
         # Ripple subsequent clips if needed
         if ripple and insert_index < len(spine_children):
             self._ripple_from_index(spine, insert_index + 1, clip_duration)
+        if tight:
+            sequence.set('duration', self._spine_span(spine).to_fcpxml())
 
         # Add to clip index
         clip_id = f"inserted_{len(self.clips)}"

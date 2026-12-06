@@ -65,6 +65,22 @@ def test_insert_clip_at_start(temp_fcpxml):
     assert first_clip.get('offset') == '0/24s' or first_clip.get('offset') == '0s'
 
 
+def test_insert_clip_keeps_a_tight_sequence_tight(temp_fcpxml):
+    """A sequence that ended where its spine ended grows with each insert.
+
+    Before the fix the check ran after the new clip was in the spine, so the
+    sequence kept its old duration and a later ripple (a speed change) saw a
+    sequence shorter than its clips and refused.
+    """
+    modifier = FCPXMLModifier(temp_fcpxml)
+    spine = modifier._get_spine()
+    sequence = modifier._sequence_of(spine)
+    sequence.set('duration', modifier._spine_span(spine).to_fcpxml())
+    for position, seconds in (('start', '3s'), ('start', '2s'), ('end', '1s')):
+        modifier.insert_clip(asset_id='r3', position=position, duration=seconds)
+        assert modifier._parse_time(sequence.get('duration')) == modifier._spine_span(spine)
+
+
 def test_insert_clip_at_timecode(temp_fcpxml):
     """Insert a library clip at a specific timecode."""
     modifier = FCPXMLModifier(temp_fcpxml)
