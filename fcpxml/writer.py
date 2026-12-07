@@ -2574,8 +2574,9 @@ class FCPXMLModifier:
         spine = self._get_spine()
         sequence = self._sequence_of(spine) if spine is not None else None
         in_spine = spine is not None and any(child is clip for child in spine)
-        tight = (sequence is not None and in_spine
-                 and self._spine_span(spine) == self._parse_time(sequence.get('duration', '0s')))
+        old_span = self._spine_span(spine) if in_spine else None
+        old_seq = self._parse_time(sequence.get('duration', '0s')) if sequence is not None else None
+        tight = sequence is not None and in_spine and old_span == old_seq
 
         clip.set('duration', current_duration.to_fcpxml())
 
@@ -2584,8 +2585,16 @@ class FCPXMLModifier:
             duration_change = current_duration - original_duration
             if duration_change != TimeValue.zero():
                 self._ripple_after_clip(clip, duration_change)
+                new_span = self._spine_span(spine) if in_spine else None
                 if tight:
-                    sequence.set('duration', self._spine_span(spine).to_fcpxml())
+                    sequence.set('duration', new_span.to_fcpxml())
+                elif in_spine and sequence is not None and new_span > old_seq:
+                    # The clips now run past a sequence that had a run-out (Final
+                    # Cut's own exports often declare a frame or two more than
+                    # the spine): grow it and keep the run-out, rather than cut
+                    # the new end off.
+                    runout = old_seq - old_span if old_seq > old_span else TimeValue.zero()
+                    sequence.set('duration', (new_span + runout).to_fcpxml())
 
         return clip
 

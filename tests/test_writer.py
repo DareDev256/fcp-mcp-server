@@ -1958,3 +1958,16 @@ def test_trim_last_clip_leaves_a_run_out_alone(temp_fcpxml):
     modifier.trim_clip(clip_id=last.get('name') or last.get('id'), trim_end='+30f', ripple=True)
     after, _ = _seq_and_spine_span(modifier)
     assert after == longer
+
+
+def test_trim_last_clip_past_a_run_out_grows_the_sequence(temp_fcpxml):
+    """Clips pushed past a sequence with a small run-out grow it and keep the run-out."""
+    modifier = FCPXMLModifier(temp_fcpxml)
+    spine = modifier._get_spine()
+    seq = modifier._sequence_of(spine)
+    runout = modifier._parse_time('2f')
+    seq.set('duration', (modifier._spine_span(spine) + runout).to_fcpxml())
+    last = [c for c in spine if c.get('duration')][-1]
+    modifier.trim_clip(clip_id=last.get('name') or last.get('id'), trim_end='+30f', ripple=True)
+    after, span = _seq_and_spine_span(modifier)
+    assert after == span + runout
