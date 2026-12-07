@@ -608,6 +608,28 @@ class TestReformat:
                 if os.path.exists(f):
                     os.unlink(f)
 
+    def test_reformat_names_the_format_the_way_final_cut_does(self):
+        """A standard size gets Final Cut's enumerated name; a custom size gets none.
+        "FFVideoFormat3840x2160" made Final Cut warn "Encountered an unexpected value (format=...)"."""
+        for (w, h), want in {(3840, 2160): "FFVideoFormat2160p24", (1080, 1920): None}.items():
+            path = _write_temp_fcpxml(ROLES_XML)
+            out = path.replace('.fcpxml', '_reformat.fcpxml')
+            try:
+                modifier = FCPXMLModifier(path)
+                modifier.reformat_resolution(w, h)
+                modifier.save(out)
+                fmt = ET.parse(out).find('.//format')
+                assert fmt.get('name') == want
+            finally:
+                for f in (path, out):
+                    if os.path.exists(f):
+                        os.unlink(f)
+
+    def test_video_format_names(self):
+        assert FCPXMLModifier._video_format_name(3840, 2160, "1001/30000s") == "FFVideoFormat2160p2997"
+        assert FCPXMLModifier._video_format_name(1920, 1080, "1/25s") == "FFVideoFormat1080p25"
+        assert FCPXMLModifier._video_format_name(4096, 2160, "1001/30000s") is None
+
     def test_social_formats_dict(self):
         formats = FCPXMLModifier.SOCIAL_FORMATS
         assert formats["9:16"] == (1080, 1920)

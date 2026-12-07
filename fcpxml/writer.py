@@ -4123,16 +4123,30 @@ class FCPXMLModifier:
             width: Target width in pixels
             height: Target height in pixels
         """
+        sequence = self.root.find('.//sequence')
+        target = sequence.get('format') if sequence is not None else None
         for fmt in self.root.findall('.//format'):
+            if target and fmt.get('id') != target:
+                continue  # a source's own format (another size or rate) is left alone
             fmt.set('width', str(width))
             fmt.set('height', str(height))
-            old_name = fmt.get('name', '')
-            if old_name:
-                fmt.set('name', f"FFVideoFormat{width}x{height}")
+            name = self._video_format_name(width, height, fmt.get('frameDuration'))
+            if name:
+                fmt.set('name', name)
+            elif 'name' in fmt.attrib:
+                del fmt.attrib['name']  # a custom size: Final Cut writes no name for one
 
-        sequence = self.root.find('.//sequence')
-        if sequence is not None and sequence.get('format'):
-            pass  # format ref stays the same, dimensions updated in-place
+    # Final Cut's enumerated names for the standard sizes ("FFVideoFormat2160p2997"); any other
+    # name ("FFVideoFormat3840x2160") imports with "Encountered an unexpected value (format=...)".
+    _FORMAT_HEIGHTS = {(1280, 720): "720p", (1920, 1080): "1080p", (3840, 2160): "2160p"}
+    _FORMAT_RATES = {"1001/24000s": "2398", "1/24s": "24", "1/25s": "25", "1001/30000s": "2997",
+                     "1/30s": "30", "1/50s": "50", "1001/60000s": "5994", "1/60s": "60"}
+
+    @classmethod
+    def _video_format_name(cls, width: int, height: int, frame_duration: Optional[str]) -> Optional[str]:
+        size = cls._FORMAT_HEIGHTS.get((int(width), int(height)))
+        rate = cls._FORMAT_RATES.get(frame_duration or "")
+        return f"FFVideoFormat{size}{rate}" if size and rate else None
 
     # ========================================================================
     # SILENCE DETECTION OPERATIONS (v0.5.0)
