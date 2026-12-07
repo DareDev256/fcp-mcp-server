@@ -926,6 +926,9 @@ class Timeline:
     connected_clips: List[ConnectedClip] = field(default_factory=list)
     compound_clips: List[CompoundClip] = field(default_factory=list)
     storylines: List[ConnectedStoryline] = field(default_factory=list)
+    # Uses of an asset outside its media (fcpxml.source_range.RangeFault),
+    # found by the parser; empty on a hand-built timeline.
+    range_faults: list = field(default_factory=list)
 
     @property
     def total_clips(self) -> int:
