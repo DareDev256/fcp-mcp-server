@@ -1920,3 +1920,41 @@ def test_recalculate_offsets_skips_non_spine_tags():
         # Note should have no offset attribute
         assert note.get('offset') is None
     Path(f.name).unlink(missing_ok=True)
+
+
+# ============================================================
+# Trimming the last clip keeps a tight sequence tight
+# ============================================================
+
+def _seq_and_spine_span(modifier):
+    spine = modifier._get_spine()
+    seq = modifier._sequence_of(spine)
+    return modifier._parse_time(seq.get('duration')), modifier._spine_span(spine)
+
+
+@pytest.mark.parametrize("delta", ["+30f", "-15f"])
+def test_trim_last_clip_end_moves_sequence_end(temp_fcpxml, delta):
+    """Lengthening or shortening the last clip moves the end of a sequence that ended with its spine."""
+    modifier = FCPXMLModifier(temp_fcpxml)
+    spine = modifier._get_spine()
+    seq = modifier._sequence_of(spine)
+    seq.set('duration', modifier._spine_span(spine).to_fcpxml())   # make it tight
+    last = [c for c in spine if c.get('duration')][-1]
+    before, _ = _seq_and_spine_span(modifier)
+    modifier.trim_clip(clip_id=last.get('name') or last.get('id'), trim_end=delta, ripple=True)
+    after, span = _seq_and_spine_span(modifier)
+    assert after == span
+    assert after != before
+
+
+def test_trim_last_clip_leaves_a_run_out_alone(temp_fcpxml):
+    """A sequence that declared more than its spine (a deliberate run-out) keeps its length."""
+    modifier = FCPXMLModifier(temp_fcpxml)
+    spine = modifier._get_spine()
+    seq = modifier._sequence_of(spine)
+    longer = modifier._spine_span(spine) + modifier._parse_time('5s')
+    seq.set('duration', longer.to_fcpxml())
+    last = [c for c in spine if c.get('duration')][-1]
+    modifier.trim_clip(clip_id=last.get('name') or last.get('id'), trim_end='+30f', ripple=True)
+    after, _ = _seq_and_spine_span(modifier)
+    assert after == longer

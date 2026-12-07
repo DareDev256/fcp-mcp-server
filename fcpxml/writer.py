@@ -2567,6 +2567,16 @@ class FCPXMLModifier:
                 f"({current_duration.to_seconds():.3f}s) for clip '{clip_id}'"
             )
 
+        # Whether the sequence ends where its spine ends has to be read before
+        # the clip changes: trimming the last clip changes the spine's end, so
+        # checking afterwards (as the ripple does) never found it tight and the
+        # sequence kept its old length.
+        spine = self._get_spine()
+        sequence = self._sequence_of(spine) if spine is not None else None
+        in_spine = spine is not None and any(child is clip for child in spine)
+        tight = (sequence is not None and in_spine
+                 and self._spine_span(spine) == self._parse_time(sequence.get('duration', '0s')))
+
         clip.set('duration', current_duration.to_fcpxml())
 
         # Ripple subsequent clips if needed
@@ -2574,6 +2584,8 @@ class FCPXMLModifier:
             duration_change = current_duration - original_duration
             if duration_change != TimeValue.zero():
                 self._ripple_after_clip(clip, duration_change)
+                if tight:
+                    sequence.set('duration', self._spine_span(spine).to_fcpxml())
 
         return clip
 
