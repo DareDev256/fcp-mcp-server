@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-07
+
+Minor release: `diagnose` can now report WARN or FAIL on files it used to pass (the new Source range check).
+
 ### Added
 - **`edit.set_project_name`**: rename the project and, by default, give it a fresh uid. Final Cut matches an
   imported project to the library's by uid, so an edited export that keeps the old name and uid imports looking
@@ -54,9 +58,10 @@
   without end (`OZSpline::sampleSplineSegments`, CPU and memory climbing). The map now runs from the media start to
   the media end like Final Cut's own, continuing at each end's speed outside the clip, with every point on the
   1/120000 s tick. Inside the clip nothing changes.
-- **`diagnose` now fails a clip that points outside its media.** A new **Source range** check FAILs any
+- **`diagnose` now fails a clip that points outside its media.** A new **Source range** check flags any
   spine, connected, storyline or contained `asset-clip` / `video` / `audio` (split-edit audio included)
-  whose source range leaves its asset's `start`..`start + duration` by a frame or more. `start="999999s"`
+  whose source range leaves its asset's `start`..`start + duration` by a frame or more: **WARN** at exactly one frame,
+  **FAIL** beyond it. `start="999999s"`
   on a 3.4 s asset used to pass every check. Time maps and rate conform are read; stills, zero-duration
   assets, titles, generators, `mc-clip` and `ref-clip` are not judged.
 - **`generate.import_edl_json` no longer declares an asset a frame shorter than a clip drawn from it.**

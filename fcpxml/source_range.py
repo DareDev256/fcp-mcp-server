@@ -40,6 +40,7 @@ class RangeFault:
     asset_end: Fraction
     enabled: bool = True
     part: str = ""
+    one_frame: bool = False  # no more than one sequence frame outside
 
 
 def _time(element: ET.Element, attr: str, default: Optional[Fraction] = None) -> Optional[Fraction]:
@@ -123,24 +124,26 @@ class _Walk:
         if used is None:
             return
 
-        def inside(first, last, scale):
-            # Under a frame over is the sequence grid rounding a sound file's
-            # length up, not missing media. With a rate conform either the
-            # written or the rescaled bounds will do: never stricter than both.
-            return (used[0] > min(first, first * scale) - self.frame
-                    and used[1] < max(last, last * scale) + self.frame)
+        def overrun(first, last, scale):
+            # With a rate conform either the written or the rescaled bounds
+            # will do: never stricter than both.
+            return max(min(first, first * scale) - used[0], used[1] - max(last, last * scale))
 
-        if inside(origin, origin + length, factor):
-            return
+        over = overrun(origin, origin + length, factor)
         # A time map on a timecoded asset may count from the file's start.
-        if points and origin and inside(Fraction(0), length, factor):
+        if points and origin:
+            over = min(over, overrun(Fraction(0), length, factor))
+        # Under a frame over is the sequence grid rounding a sound file's
+        # length up, not missing media.
+        if over < self.frame:
             return
         self.faults.append(RangeFault(
             name=element.get('name') or asset.get('name') or 'Untitled',
             asset_name=asset.get('name') or element.get('ref', ''),
             position=position, used_start=used[0], used_end=used[1],
             asset_start=origin, asset_end=origin + length,
-            enabled=element.get('enabled', '1') != '0', part=part))
+            enabled=element.get('enabled', '1') != '0', part=part,
+            one_frame=over <= self.frame))
 
     def element(self, element, position, window=None, factor=Fraction(1)):
         """*position* is where the element's own ``offset`` falls on the

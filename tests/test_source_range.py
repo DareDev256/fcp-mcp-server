@@ -56,7 +56,7 @@ HOST = 'ref="v" name="host" start="0s" duration="3s"'
 
 BAD = {
     "start far past the end": _clip('ref="v" name="shot01" start="999999s" duration="72/30s"'),
-    "runs one frame over": _clip('ref="v" start="31/30s" duration="72/30s"'),
+    "runs two frames over": _clip('ref="v" start="32/30s" duration="72/30s"'),
     "starts before a timecoded asset": _clip('ref="tc" start="0s" duration="2s"'),
     "audio-only past the end": _clip('ref="a" start="5s" duration="1s"'),
     "audio element": _clip('ref="a" start="0s" duration="4s"', tag="audio"),
@@ -99,6 +99,15 @@ def test_range_outside_the_asset_fails(tmp_path, spine):
     text = _report(tmp_path, spine)
     assert _verdict(text) == "FAIL"
     assert "## Verdict: FAIL" in text
+
+
+def test_one_frame_over_warns_and_does_not_fail(tmp_path):
+    """Files this tool wrote before 0.39.0 can run one frame past the asset
+    they declare while the media on disk is longer."""
+    text = _report(tmp_path, _clip('ref="v" start="31/30s" duration="72/30s"'))
+    assert _verdict(text) == "WARN"
+    assert "## Verdict: FAIL" not in text
+    assert "(by one frame)" in text
 
 
 @pytest.mark.parametrize("spine", GOOD.values(), ids=GOOD.keys())

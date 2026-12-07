@@ -70,7 +70,7 @@ from fcpxml.transcribe import transcribe  # noqa: F401  (patched by tests; see a
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
 
-__version__ = "0.38.0"
+__version__ = "0.39.0"
 
 server = Server("fcp-mcp-server", version=__version__)
 # Set after construction: the keyword arrived partway through 1.x, and both
@@ -3177,16 +3177,17 @@ def _offline_findings(tl):
 
 
 def _range_findings(tl):
-    """FAIL per use of an asset outside the media it declares (see
-    fcpxml.source_range): Final Cut has nothing to play there."""
+    """One finding per use of an asset outside the media it declares (see
+    fcpxml.source_range): WARN at one frame, FAIL beyond it."""
     nominal = max(1, int(round(tl.frame_rate)))
     out = []
     for f in tl.range_faults:
-        out.append(("FAIL", _proofs().frames_timecode(_fr(f.position, tl.frame_rate), nominal),
+        out.append(("WARN" if f.one_frame else "FAIL", _proofs().frames_timecode(_fr(f.position, tl.frame_rate), nominal),
                     f"{f.name}: {'audio ' if f.part else ''}source range "
                     f"{_seconds_attr(f.used_start)} to {_seconds_attr(f.used_end)} is outside "
                     f"{f.asset_name}, which holds {_seconds_attr(f.asset_start)} to "
-                    f"{_seconds_attr(f.asset_end)}{'' if f.enabled else ' (clip disabled)'}"))
+                    f"{_seconds_attr(f.asset_end)}{'' if f.enabled else ' (clip disabled)'}"
+                    f"{' (by one frame)' if f.one_frame else ''}"))
     return out
 
 
