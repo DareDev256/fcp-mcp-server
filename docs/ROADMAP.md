@@ -1,0 +1,53 @@
+# Roadmap
+
+What shipped, release by release, and what is still open. Moved out of the README in 0.40.0 without cuts; the full history is the [CHANGELOG](../CHANGELOG.md). Back to the [README](../README.md).
+
+- [x] Core FCPXML parsing (reads v1.8–1.14, writes v1.13) — *v0.8.0*
+- [x] `.fcpxmld` bundle support with object-tracking/Cinematic sidecar preservation — *v0.8.0*
+- [x] Bulk media relink (`relink_media`) — *v0.8.0*
+- [x] DTD validation against Apple's official DTDs — *v0.8.0*
+- [x] Timeline analysis, markers, EDL/CSV export
+- [x] Clip editing (trim, reorder, split, speed, transitions)
+- [x] QC tools (flash frames, gaps, duplicates, health scoring)
+- [x] Generation (rough cuts, montages, A/B roll, beat sync)
+- [x] MCP Prompts + Resources (auto-discovery)
+- [x] Subtitle & transcript import as markers
+- [x] Multi-track (connected clips, compound clips, roles)
+- [x] Timeline diff + social media reformat
+- [x] Silence detection & cleanup
+- [x] Cross-NLE export (DaVinci Resolve, Premiere Pro, Avid)
+- [x] **Live mode v1** — zero-click push-to-FCP via Apple events, AppleScript library inspection — *v0.9.0*
+- [ ] Backend Protocol refactor (one operation layer shared by XML and Live)
+- [x] **Media intelligence v1** — real silence detection from source audio (`detect_media_silence`) — *v0.10.0*
+- [x] **Silence auto-removal** — `remove_media_silence` cuts real silence with ripple — *v0.11.0*
+- [x] **Beat detection** — `detect_beats` (librosa) chains into beat markers + snap-to-beats — *v0.12.0*
+- [x] **Transcript-based editing** — local Whisper transcription, edit_by_transcript (remove/keep_only), filler-word removal — *v0.13.0*
+- [x] **7 grouped tools** — `inspect`/`diagnose`/`edit`/`mark`/`generate`/`transcript`/`deliver` replace the 62 flat tools as the advertised default, cutting the schema footprint 84.7%; `FCP_MCP_LEGACY_TOOLS=1` keeps the 62 available — *v0.14.0*
+- [x] **`preview://` HTML timeline render** — see a cut without opening Final Cut Pro — *v0.14.0*
+- [x] **`final-cut-pro` Claude Code skill** — workflow order + FCPXML gotchas — *v0.14.0*
+- [x] **Daily scheduled CI** — catches upstream dependency breaks within 24h — *v0.14.0*
+- [x] **The Loop** — `preview` (see the edit from the source media), `watch` (notice the Cmd-E export), `import_edl_json`, bridge detection, autopush — *v0.17.0*
+- [x] **Speed and sight** — SQLite analysis index with per-clip progress, `scenes` shot-boundary detection, `transcript_pack`, opt-in ElevenLabs Scribe diarization — *v0.18.0*
+- [x] **The moat and the ledger** — operation journal + `history`/`undo`, review gate on `deliver`, `organize` bulk edits + `organize_auto`, `find` tiered shot search with offline MLX captions, diversity constraint — *v0.19.0*
+- [x] **Crossfades and lanes in preview** — transitions compile to ffmpeg `xfade`, connected video lanes composite over the spine — *v0.20.0*
+- [x] **Captions look at a 1080p frame** — `find` vision tier caps the frame it sends the VLM, so a 4K library no longer pays 4× the tokens (#21, @jardelapp) — *v0.21.0*
+- [x] **A wheel that starts** — the publish workflow installs the built wheel into a clean venv and runs `initialize` + `tools/list` before a release ships; the MCP registry check reads `isLatest` and is compiled in CI — *v0.21.1–0.22.1*
+- [x] **Gap-based storylines are visible** — `mc-clip` and `caption` connected to a gap spine parse, the multicam angle resolves to its media, and every media tool walks connected clips too (#23, @tomartmedia) — *v0.23.0*
+- [x] **Every tool reads the whole edit** — the reporting tools (EDL, CSV, markers, keywords, pacing, roles) and the preview follow connected clips too, so a gap-based project no longer exports empty — *v0.24.0*
+- [x] **See the cut** — the `view` MCP Apps timeline rendered inline by the host, `gen` generative fill behind a quote-then-confirm money gate, and the `expected_sha256` project guard; the rest of the October idea set is in [`docs/ROADMAP-2026-10.md`](ROADMAP-2026-10.md) — *v0.26.0*
+- [x] **Files Final Cut actually opens** — transition uids checked against Final Cut's own plugin list (`FxPlug:` prefix, seven wipes that matched no plugin, a "fade" that was a colour look), transitions refused when the clips lack handles, DTD-valid rough-cut transitions, assets copied whole, connected clips on the parent's clock and in DTD order (#30-#34, @brannonwinn) — *v0.27.0*
+- [x] **Pushes Final Cut accepts** — `push_to_fcp` sends a copy carrying its library location, bundles included, so Final Cut 12.3 no longer raises a picker that swallows the import (John Palchak) — *v0.27.1*
+- [x] **Gemini Omni replaces Veo 3.1** before Google retired the preview models from the Gemini API — *v0.27.2*
+- [x] **The proxy is exactly as long as the timeline** — every instant of `preview_render` is the timeline's own picture or a named black substitute, transitions drawn on handles like Final Cut (John Palchak) — *v0.28.0*
+- [x] **Every media tool reads the asset clock** — silence, scenes, transcripts and `find` no longer report "nothing found" on timecoded clips — *v0.29.0*
+- [x] **The proxy has sound** — `preview_render` mixes the timeline's audio on the same clock as the picture — *v0.30.0*
+- [x] **Front door** — one palette (true black, one cyan, red only for failure), the GitHub card and PyPI page rebuilt from scripts, current prices with their sources, a schema budget held by a test — *v0.31.0*
+- [x] **Proof you can read** — every preview picture labelled by the server and returned inline: a contact sheet with cut numbers and timecodes, a check with a ruler and named silences, a 720p proxy with burn-in, a before/after strip per cut; `preview://` is the app — *v0.32.0*
+- [x] **Media clock** — every authored asset and clip on its file's own timecode clock (`tmcd`), so an iPhone ProRes or camera clip no longer imports empty; `validate_timeline` checks it; `insert_clip` / `add_connected_clip` bring any file in by `src` (#45) — *v0.33.0*
+- [x] **MXF and broadcast WAV on their own clock, pushes that do not wait on a permission prompt** — checked in Final Cut 12.4: an MXF timecode and a BWF time reference are the file's clock (written at 0s they import empty); `push_to_fcp` falls back to `open` and verifies on disk; one uid per media file so a cut can be pushed again and again into one library — *v0.35.0*
+- [x] **The person answers, long work runs in the background, workflows ship with the server** — MCP elicitation on the review, money and library gates; MCP tasks for sixteen long actions; six skills served over MCP (`/fcp:rough-cut` and the rest); verified in an interactive Claude Code 2.1.331 session — *v0.36.0*
+- [ ] **Read the open timeline back** — an Accessibility-driven `File > Export XML` so the round trip needs no click from you
+- [ ] **Shot embeddings** — tier-3 ranking is lexical over captions until embeddings land
+- [ ] **Live bridges** — SpliceKit / CommandPost are detected since v0.17.0; the adapters that would drive them are not written
+- [ ] Audio sync detection
+- [ ] Premiere Pro native XML support

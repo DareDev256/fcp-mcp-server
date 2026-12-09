@@ -48,6 +48,31 @@ Minor release: two new operations, nothing existing changes its output. 111 oper
 - `preview_sheet` labels a timeline that is not 24 fps on the proxy's 24 fps grid: on a 30 fps timeline a 6 s
   clip reads `144f` and the cut at 6:00 reads `rec 00:00:04:24`. `look` is not affected. Not fixed in this release.
 
+### Docs
+- **The README is rebuilt to read fast: 1,366 lines down to 443 (`wc -l`), nothing cut.** The first screen is
+  the logo, the promise, the install command and the hero. The top 150 lines carry what the server does, a
+  six-row table of requests and the calls they run, and the two new operations, each with a real reply run on
+  this release on 2026-12-09: `docs/assets/find-footage-reply.png` (the `find_footage` text, set in type word
+  for word, with the text beside it) and `docs/assets/look-cut.png` (the picture `look` returns). The rest moved:
+  the groups, all operations, built-in prompts, prompt cookbook, generative fill, MCP tasks and skills,
+  timestamp parsing and environment variables to `docs/TOOLS.md`; the proof pictures and the MCP Apps timeline
+  to `docs/PREVIEW.md`; what Claude reads, Live mode, the round trip, design rules, the code layout and the
+  tests to `docs/HOW-IT-WORKS.md`; when to use it and the comparisons to `docs/COMPARE.md`; the roadmap to
+  `docs/ROADMAP.md`. The other install configs, where the timeline draws, the recording against Final Cut, the
+  security matrix and the known issues fold into `<details>`. Every relative link, image and anchor in the
+  README and the five new pages resolves.
+- The README header shows the new red clapperboard logo (`docs/assets/logo-red.svg` and `logo-red-400.png`,
+  copied from its own generator; `scripts/logo.py` does not draw it). The frozen `logo*.svg` and
+  `logo*-400.png`, the social card and the badge colour are unchanged: `tests/test_front_door.py` pins the
+  first two and `fcpxml/palette.py` holds the badge token.
+- Counts read again from the code: the first screen said 182 security tests, `pytest tests/test_security.py
+  --collect-only` collects 195; the README now gives 3,106 tests across 123 test files (collected
+  2026-12-09).
+- The ffmpeg requirement now names the preview pictures and `look`, and says `find_footage` reads lengths
+  with ffprobe.
+- The old "See It In Action" health check, now in `docs/TOOLS.md`, is marked illustrative: it was never a
+  recorded run.
+
 ## [0.39.0] - 2026-12-07
 
 Minor release: `diagnose` can now report WARN or FAIL on files it used to pass (the new Source range check).
