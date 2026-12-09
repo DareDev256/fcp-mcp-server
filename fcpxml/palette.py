@@ -5,11 +5,19 @@ MCP Apps timeline, the legacy ``preview://`` render, the waveform plate and
 trace, the README hero, the social card and the README badges all read
 their colours from :data:`TOKENS`; nothing else may type a colour.
 
+The front door is red since 0.40.0 (James's red clapperboard logo): the
+README badges take the ``badge`` token, a red deep enough for shields.io's
+white text, and the logo and the social card's mark and install chip take
+:data:`MARK`, the logo's own colours. Neither red is drawn inside the app or
+on a proof picture, where red still means a failure.
+
 ``tests/test_palette.py`` holds the line. It fails when a hex colour appears
 in a surface file without being a token here, when a token is neither a
-neutral grey nor the accent nor the danger red (so amber, pink, purple,
-cream and default blue cannot come back as a "new token"), when a text pair
-drops under 4.5:1 contrast, and when a README badge is not on these values.
+neutral grey nor the accent nor the danger red nor the badge red (so amber,
+pink, purple, cream and default blue cannot come back as a "new token"), when
+a text pair drops under 4.5:1 contrast, when a README badge is not on these
+values or its text reads under 4.5:1, and when anything but the logo and the
+card reads :data:`MARK`.
 
 Each token is ``(dark, light)``. Light mode follows the host's theme
 (``hostContext.theme``) or ``prefers-color-scheme``: a white ground, the same
@@ -38,13 +46,14 @@ TOKENS: dict[str, tuple[str, str]] = {
     "accent-fill": ("#00E5FF", "#00E5FF"),  # primary button fill (black ink on it)
     "accent-ink": ("#000000", "#000000"),   # text on accent-fill
     "accent-wash": ("#00E5FF1F", "#007A8A1F"),  # a selected range
-    # The README badges only, and the ONE exception to "one cyan everywhere":
-    # kept because the contrast rule needs it. shields.io chooses the badge
-    # text itself, white on anything darker than brightness 0.69
-    # ((299R + 587G + 114B) / 255000); #00E5FF is 0.64, so white text sat on it
-    # at 1.8:1. This is the accent's own hue lifted just past that line, where
-    # shields draws #333 (8.7:1). Every other surface uses accent / accent-fill.
-    "badge": ("#33EBFF", "#33EBFF"),
+    # The README badges only (0.40.0: red, the front door's colour; it was
+    # #33EBFF, the accent lifted past shields' dark-text line). shields.io
+    # chooses the badge text itself: #333 on anything brighter than 0.69
+    # ((299R + 587G + 114B) / 255000), white below it. The logo's #FF2D3F is
+    # 0.43, so its text would be white at 3.68:1; this is the logo's hue
+    # deepened until white reads at 5.38:1 (the light theme's danger hex).
+    # Never drawn in the app or on a picture.
+    "badge": ("#D70015", "#D70015"),
     "on-media": ("#FFFFFF", "#FFFFFF"),     # a label drawn over a thumbnail
     "shade": ("#000000BF", "#000000BF"),    # a dark scrim (unused by the app since 0.34 round 5)
     "transition": ("#4A4A4A", "#B5B5B5"),   # a transition's body over the edit (0.34 round 5: filled)
@@ -74,9 +83,26 @@ TOKENS: dict[str, tuple[str, str]] = {
     "role-effects": ("#2A9FA9", "#2A9FA9"),
 }
 
-ACCENT_HUE_TOKENS = ("accent", "accent-fill", "accent-wash", "badge")
+ACCENT_HUE_TOKENS = ("accent", "accent-fill", "accent-wash")
 DANGER_TOKENS = ("danger",)
+BADGE_TOKENS = ("badge",)
 ROLE_TOKENS = ("role-video", "role-titles", "role-dialogue", "role-music", "role-effects")
+
+# The logo's own colours (0.40.0, James's red clapperboard: a red-and-white
+# striped arm over a timeline tile with two red clips, a playhead and a
+# ">_" prompt). Kept out of TOKENS so they never reach the app's CSS, and
+# read only by scripts/logo.py and scripts/social_card.py (held by
+# tests/test_palette.py). The greys are the design's own near-blacks, a
+# slight blue tint the app's exact greys dropped in 0.32; the red is also
+# the card's install chip text, 5.7:1 on the black ground.
+MARK: dict[str, str] = {
+    "red": "#FF2D3F",     # the arm's stripes, the two clips, the card's install chip
+    "white": "#FFFFFF",   # the arm, the tile's outline, the playhead, the prompt
+    "tile": "#0B0B0D",    # the rounded square
+    "edge": "#2C2C32",    # the tile's hairline
+    "panel": "#17171A",   # the timeline inside the white outline
+    "lane": "#2A2A30",    # the three lane slots
+}
 
 # Text-on-background pairs that must read at 4.5:1 or better, in both modes.
 TEXT_PAIRS: tuple[tuple[str, str], ...] = (
@@ -113,7 +139,7 @@ ROLE_SOURCE = {
     "role-effects": ("Effects", 2, "roleFocusActiveColor"),
 }
 
-# The README badges: black label, cyan message, dark text on the cyan.
+# The README badges: black label, red message, white text on the red.
 BADGE_LABEL = "ground"
 BADGE_MESSAGE = "badge"
 SHIELDS_DARK_TEXT_ABOVE = 0.69  # shields.io's brightness threshold for #333 text

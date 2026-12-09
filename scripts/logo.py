@@ -1,23 +1,24 @@
-"""Draw the fcp-mcp-server logo from the palette.
+"""Draw the fcp-mcp-server logo: the red clapperboard (0.40.0).
 
     uv run --with playwright scripts/logo.py        # from the repo root
 
 Writes ``docs/assets/logo.svg`` and ``docs/assets/logo-400.png`` (transparent
 outside the tile), and the no-glyph mark ``logo-small.svg`` / ``logo-small-400.png``
-for anything drawn at ``SMALL`` px or less (the README header, the card). The layout is the 0.14 logo's, three lanes, three clips,
-a playhead through the middle clip and two ``</>`` glyphs, redrawn in code so
-its colours are tokens (``fcpxml/palette.py``) instead of a purple bitmap that
-could only be recoloured by hand. The glyphs are strokes, not text, so the SVG
-looks the same wherever it is rendered.
+for anything drawn at ``SMALL`` px or less (the social card's mark). The design
+is James's red clapperboard (2026-12-09), drawn here to the same geometry as
+his generator: a rounded near-black tile with a hairline; a white clapper arm
+with red diagonal stripes, tilted 13 degrees; under it a timeline in a white
+outline, three lane slots, two red clips, a white playhead with its head, and
+a ``>_`` prompt in the bottom lane. Its colours are ``palette.MARK``, the
+logo's own (tests/test_palette.py keeps them to the logo and the card). The
+prompt is strokes, not text, so the SVG looks the same wherever it is
+rendered.
 
-The tile is true black (the ground) with a hairline in raised-2 and raised
-lane slots, so it is a tile on a black page and on a white one; checked at
-16, 32 and 64 px (round 6). The committed logo is frozen (tests/
-test_front_door.py pins it): it keeps the 0.31 greys, which carried a slight
-blue tint that 0.32's exact-grey tokens dropped. Regenerating it is a
-deliberate act that moves the pin. ``svg(glyphs=False)`` drops the
-``</>`` marks for anything drawn at 96 px or smaller, where they turn to
-noise.
+Until 0.39 this drew the 0.14 layout in the cyan accent (three lanes, three
+clips, two ``</>`` glyphs). The committed logo is frozen (tests/
+test_front_door.py pins it); regenerating it is a deliberate act that moves
+the pin. ``svg(glyphs=False)`` drops the ``>_`` prompt for anything drawn at
+96 px or smaller, where it turns to noise.
 """
 
 from __future__ import annotations
@@ -31,34 +32,52 @@ from fcpxml import palette  # noqa: E402
 
 ASSETS = REPO / "docs" / "assets"
 SMALL = 96  # px: at or below this, use the no-glyph mark (logo-small.*)
+SIZE = 400  # px: the width and height the SVG states, and the PNG's
+
+
+def _stripes(x: float, y: float, w: float, h: float, n: int) -> str:
+    """Every other of ``n`` slanted bands across the arm, in the mark's red."""
+    sw, out = w / n, []
+    for i in range(0, n, 2):
+        x0 = x + i * sw
+        out.append(f'<polygon points="{x0 - 40},{y + h} {x0 + sw - 40},{y + h} {x0 + sw + h - 40},{y} '
+                   f'{x0 + h - 40},{y}" fill="{palette.MARK["red"]}"/>')
+    return "".join(out)
 
 
 def svg(glyphs: bool = True) -> str:
-    t = palette.dark
-    lanes = "".join(
-        f'<rect x="84" y="{y}" width="232" height="40" rx="10" fill="{t("raised")}"/>' for y in (124, 180, 236)
+    m = palette.MARK
+    arm = (
+        '<g transform="rotate(-13 262 366)">'
+        '<clipPath id="arm"><rect x="262" y="262" width="520" height="104" rx="22"/></clipPath>'
+        f'<rect x="262" y="262" width="520" height="104" rx="22" fill="{m["white"]}"/>'
+        f'<g clip-path="url(#arm)">{_stripes(262, 262, 520, 104, 8)}</g></g>'
     )
-
-    def glyph(x: float, y: float) -> str:
-        # "</>" in strokes, 48 wide and 22 tall, centred on (x, y)
-        return (
-            f'<g fill="none" stroke="{t("ink")}" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">'
-            f'<polyline points="{x - 15},{y - 9} {x - 24},{y} {x - 15},{y + 9}"/>'
-            f'<line x1="{x + 4}" y1="{y - 11}" x2="{x - 4}" y2="{y + 11}"/>'
-            f'<polyline points="{x + 15},{y - 9} {x + 24},{y} {x + 15},{y + 9}"/></g>'
-        )
-
-    marks = f"{glyph(266, 144)}{glyph(134, 256)}" if glyphs else ""
-    return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">'
-        '<title>fcp-mcp-server</title>'
-        f'<rect x="36" y="36" width="328" height="328" rx="76" fill="{t("ground")}" stroke="{t("raised-2")}" stroke-width="12"/>'
+    lanes = "".join(
+        f'<rect x="306" y="{y}" width="412" height="62" rx="16" fill="{m["lane"]}"/>' for y in (440, 530, 620)
+    )
+    # ">_" in strokes, in the bottom lane
+    prompt = (
+        f'<polyline points="336,636 376,651 336,666" fill="none" stroke="{m["white"]}" stroke-width="16" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<rect x="396" y="664" width="46" height="12" rx="5" fill="{m["white"]}"/>'
+    ) if glyphs else ""
+    body = (
+        f'<rect x="262" y="384" width="500" height="388" rx="34" fill="{m["panel"]}" stroke="{m["white"]}" '
+        'stroke-width="22"/>'
         f'{lanes}'
-        f'<rect x="84" y="124" width="92" height="40" rx="10" fill="{t("accent")}"/>'
-        f'<rect x="150" y="180" width="100" height="40" rx="10" fill="{t("accent")}"/>'
-        f'<rect x="224" y="236" width="92" height="40" rx="10" fill="{t("accent")}"/>'
-        f'{marks}'
-        f'<line x1="200" y1="104" x2="200" y2="296" stroke="{t("ink")}" stroke-width="6" stroke-linecap="round"/>'
+        f'<rect x="306" y="440" width="200" height="62" rx="16" fill="{m["red"]}"/>'
+        f'<rect x="420" y="530" width="238" height="62" rx="16" fill="{m["red"]}"/>'
+        f'{prompt}'
+        f'<rect x="580" y="410" width="14" height="300" rx="7" fill="{m["white"]}"/>'
+        f'<circle cx="587" cy="410" r="19" fill="{m["white"]}"/>'
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="{SIZE}" height="{SIZE}">'
+        '<title>fcp-mcp-server</title>'
+        f'<rect x="64" y="64" width="896" height="896" rx="214" fill="{m["tile"]}"/>'
+        f'<rect x="67" y="67" width="890" height="890" rx="211" fill="none" stroke="{m["edge"]}" stroke-width="6"/>'
+        f'<g transform="translate(512 512) scale(1.07) translate(-512 -516)">{arm}{body}</g>'
         '</svg>'
     )
 
@@ -70,7 +89,7 @@ def main() -> None:
     outputs = {"logo": svg(), "logo-small": svg(glyphs=False)}
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 400, "height": 400})
+        page = browser.new_page(viewport={"width": SIZE, "height": SIZE})
         for name, drawing in outputs.items():
             (ASSETS / f"{name}.svg").write_text(drawing + "\n", encoding="utf-8")
             page.set_content(f'<html><body style="margin:0;background:transparent">{drawing}</body></html>')

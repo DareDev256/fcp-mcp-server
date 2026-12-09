@@ -1,4 +1,4 @@
-<img src="docs/assets/logo-red-400.png" width="120" height="120" alt="fcp-mcp-server logo: a red and white clapperboard over a timeline">
+<img src="docs/assets/logo-400.png" width="120" height="120" alt="fcp-mcp-server logo: a red and white clapperboard over a timeline">
 
 # AI tools for Final Cut Pro: fcp-mcp-server
 
@@ -6,9 +6,9 @@
 
 Reads and writes FCPXML, no&nbsp;plugin,&nbsp;no&nbsp;patch
 
-[![PyPI](https://img.shields.io/pypi/v/fcp-mcp-server?label=PyPI&color=33EBFF&labelColor=000000)](https://pypi.org/project/fcp-mcp-server/)
-[![tests](https://img.shields.io/github/actions/workflow/status/DareDev256/fcp-mcp-server/test.yml?branch=main&label=tests&color=33EBFF&labelColor=000000)](https://github.com/DareDev256/fcp-mcp-server/actions/workflows/test.yml)
-[![License: MIT](https://img.shields.io/static/v1?label=license&message=MIT&color=33EBFF&labelColor=000000)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/fcp-mcp-server?label=PyPI&color=D70015&labelColor=000000)](https://pypi.org/project/fcp-mcp-server/)
+[![tests](https://img.shields.io/github/actions/workflow/status/DareDev256/fcp-mcp-server/test.yml?branch=main&label=tests&color=D70015&labelColor=000000)](https://github.com/DareDev256/fcp-mcp-server/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/static/v1?label=license&message=MIT&color=D70015&labelColor=000000)](LICENSE)
 
 Python 3.10+ · Final Cut Pro for Mac 10.4 to 12.4 ([compatibility](#compatibility), 13.0 partly checked) · [Questions editors ask](docs/QUESTIONS.md)
 
@@ -108,31 +108,23 @@ folders or symlinks. It lists 200 files unless you ask for more (2,000 at most),
 is listed and never downloaded. The defaults are `LIMIT` and `LIMIT_MAX` in `tools/footage.py`,
 `WALK_SECONDS` in `fcpxml/footage.py` and `FCP_MAX_FOOTAGE_VISITS` in `server.py`.
 
-![The find_footage reply for /Volumes/SSD/visualogical, kind video, limit 13: 13 videos on 2 shoot days, newest first. 2026-12-09, a Wednesday, has 8 videos (six versions of a Discord cut and two takes); 2026-12-08, a Tuesday, has 5. Each row gives the length, size, time and path](docs/assets/find-footage-reply.png)
+![The find_footage reply for /Volumes/SSD/fcp-mcp-demo, kind video: 4 videos on 1 shoot day, 2026-12-09, a Wednesday. squat.mp4 18.1 seconds, press.mp4 5.0, finish.mp4 5.5 and bench.mp4 5.5, each with its size, time and path](docs/assets/find-footage-reply.png)
 
-*The real reply on the author's own SSD, 2026-12-09, on 0.40.0. The server answers in text; the picture
-sets that text in type for this page, word for word.*
+*The real reply on the repo's own demo footage, 2026-12-09, on 0.40.0: the four clips in
+[`demo/hero/footage`](demo/hero/footage), copied to a folder on an external drive. Their shoot day is the day
+they were checked out, since the day is the file's modified date. The server answers in text; the picture sets
+that text in type for this page, word for word.*
 
 <details>
 <summary>The same reply as text</summary>
 
 ```text
-find_footage: 13 videos in /Volumes/SSD/visualogical on 2 shoot days, newest first (day = the file's modified date). Read only: nothing was written there.
-2026-12-09 Wednesday: 8 videos
-  video      18.7s    5.5 MB  06:50  /Volumes/SSD/visualogical/visualogical-discord-v8.mp4
-  video      28.3s    5.8 MB  06:45  /Volumes/SSD/visualogical/visualogical-discord-v7.mp4
-  video      29.3s    5.9 MB  06:13  /Volumes/SSD/visualogical/visualogical-discord-v6.mp4
-  video      25.3s    5.8 MB  06:07  /Volumes/SSD/visualogical/visualogical-discord-v5.mp4
-  video      34.3s    6.2 MB  06:06  /Volumes/SSD/visualogical/visualogical-discord-v4.mp4
-  video      36.7s    7.4 MB  00:20  /Volumes/SSD/visualogical/visualogical-discord-v3.mp4
-  video    1m20.0s   28.2 MB  00:15  /Volumes/SSD/visualogical/take4.mov
-  video    7m00.0s  331.8 MB  00:01  /Volumes/SSD/visualogical/james-take.mov
-2026-12-08 Tuesday: 5 videos
-  video      32.2s   14.8 MB  23:53  /Volumes/SSD/visualogical/visualogical-discord.mp4
-  video      37.2s   15.3 MB  23:38  /Volumes/SSD/visualogical/visualogical-x.mp4
-  video    1m02.0s   54.8 MB  23:36  /Volumes/SSD/visualogical/take2.mov
-  video      31.0s   13.9 MB  23:30  /Volumes/SSD/visualogical/visualogical-cut.mp4
-  video    1m18.0s  308.1 MB  23:26  /Volumes/SSD/visualogical/take1.mov
+find_footage: 4 videos in /Volumes/SSD/fcp-mcp-demo on 1 shoot day, newest first (day = the file's modified date). Read only: nothing was written there.
+2026-12-09 Wednesday: 4 videos
+  video      18.1s    341 KB  07:54  /Volumes/SSD/fcp-mcp-demo/squat.mp4
+  video       5.0s    117 KB  07:54  /Volumes/SSD/fcp-mcp-demo/press.mp4
+  video       5.5s    150 KB  07:54  /Volumes/SSD/fcp-mcp-demo/finish.mp4
+  video       5.5s    123 KB  07:54  /Volumes/SSD/fcp-mcp-demo/bench.mp4
 ```
 
 </details>
@@ -386,7 +378,7 @@ uv run --extra dev pytest tests/ -v    # or: python3 -m pytest tests/ -v
 ruff check . --exclude docs/           # lint, must pass before committing
 ```
 
-3,106 tests across 123 test files on 0.40.0 (`pytest tests/ --collect-only -q` and `ls tests/test_*.py`,
+3,109 tests across 123 test files on 0.40.0 (`pytest tests/ --collect-only -q` and `ls tests/test_*.py`,
 2026-12-09). What they cover, and the mutation checks that prove each instrument can see the failure it
 guards: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md#testing).
 

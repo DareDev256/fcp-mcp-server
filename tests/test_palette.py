@@ -9,10 +9,14 @@ impossible to add quietly:
 - a hex colour (``#rrggbb``, ``#rrggbbaa``, ``#rgb``) or an ffmpeg colour
   (``0xrrggbb``) in a surface file must be a token value;
 - ``rgb()``/``rgba()`` literals are refused outright (spell it as a token);
-- a token must be a neutral grey, or the cyan accent, or the danger red;
+- a token must be a neutral grey, or the cyan accent, or the danger red, or
+  (0.40.0) the badge red;
 - every text pair reads at 4.5:1 or better in both modes;
-- the README's badges are at most three, on the token values, and none
-  carries a version or a version range unless PyPI supplies it.
+- the README's badges are at most three, on the token values, red, with the
+  text shields.io draws on them at 4.5:1 or better, and none carries a
+  version or a version range unless PyPI supplies it;
+- (0.40.0) the logo's own colours, ``palette.MARK``, are read only by the
+  logo and the social card, and stay a red and near-blacks.
 
 Each scanner is also run against a planted violation (``#f59e0b`` back in a
 surface), so the check is seen going red, not only green.
@@ -111,16 +115,21 @@ def _hue_degrees(hex_value: str) -> float:
     return colorsys.rgb_to_hsv(r, g, b)[0] * 360
 
 
+def _is_red(hex_value: str) -> bool:
+    hue = _hue_degrees(hex_value)
+    return hue <= 10 or hue >= 350
+
+
 def test_tokens_are_grey_or_cyan_or_red():
     """A new token cannot smuggle a hue in: only the accent tokens may be
-    cyan and only danger may be red; everything else is a neutral grey."""
+    cyan, and only danger and (0.40.0) the badge may be red; everything else
+    is a neutral grey."""
     for name, pair in palette.TOKENS.items():
         for value in pair:
             if name in palette.ACCENT_HUE_TOKENS:
                 assert 180 <= _hue_degrees(value) <= 195, (name, value)
-            elif name in palette.DANGER_TOKENS:
-                hue = _hue_degrees(value)
-                assert hue <= 10 or hue >= 350, (name, value)
+            elif name in palette.DANGER_TOKENS or name in palette.BADGE_TOKENS:
+                assert _is_red(value), (name, value)
             elif name in palette.ROLE_TOKENS:
                 continue  # held to stripes below
             else:
@@ -198,7 +207,7 @@ def test_neutral_tokens_are_exact_greys():
     """0.32: the panels were blue-tinted near-black (#121216, #1C1C22) and
     read as off-black beside the true-black ground. A neutral is r == g == b."""
     for name, pair in palette.TOKENS.items():
-        if name in palette.ACCENT_HUE_TOKENS or name in palette.DANGER_TOKENS or name in palette.ROLE_TOKENS:
+        if name in (*palette.ACCENT_HUE_TOKENS, *palette.DANGER_TOKENS, *palette.BADGE_TOKENS, *palette.ROLE_TOKENS):
             continue
         for value in pair:
             r, g, b = palette.rgb(value)[:3]
@@ -426,17 +435,71 @@ def test_readme_badges_are_three_on_the_palette():
     assert "actions/workflows/test.yml/badge.svg" not in text
 
 
-def test_badge_text_is_dark_on_the_cyan():
-    """shields.io decides the text colour from the background: the badge
-    colour must be past its brightness line, or the text is white at 1.8:1."""
-    value = palette.dark(palette.BADGE_MESSAGE)
-    assert palette.shields_brightness(value) > palette.SHIELDS_DARK_TEXT_ABOVE
-    assert palette.contrast("#333333", value) >= 4.5
+def badge_text_problems(value: str) -> list[str]:
+    """shields.io decides the badge text colour from the background: #333
+    above its brightness line, white below it. The badge must be red (0.40.0,
+    the front door's colour) and the text shields draws must read at 4.5:1."""
+    problems = []
+    if not _is_red(value):
+        problems.append(f"{value} is not red (hue {_hue_degrees(value):.0f})")
+    text = "#333333" if palette.shields_brightness(value) > palette.SHIELDS_DARK_TEXT_ABOVE else "#FFFFFF"
+    ratio = palette.contrast(text, value)
+    if ratio < 4.5:
+        problems.append(f"shields draws {text} on {value} at {ratio:.2f}:1, under 4.5:1")
+    return problems
+
+
+def test_badge_text_reads_on_the_red():
+    assert badge_text_problems(palette.dark(palette.BADGE_MESSAGE)) == []
 
 
 def test_the_badge_text_rule_can_go_red():
-    """Mutation check: the accent itself is under the line (white text)."""
-    assert palette.shields_brightness(palette.dark("accent")) <= palette.SHIELDS_DARK_TEXT_ABOVE
+    """Mutation check: the logo's own red takes white text at 3.68:1, and the
+    0.31 cyan badge reads but is not red."""
+    assert any("under 4.5:1" in p for p in badge_text_problems(palette.MARK["red"]))
+    assert any("is not red" in p for p in badge_text_problems("#33EBFF"))
+
+
+# ---------------------------------------------------------------------------
+# The logo's own colours (0.40.0)
+# ---------------------------------------------------------------------------
+
+MARK_READERS = {"scripts/logo.py", "scripts/social_card.py"}
+MARK_USE = re.compile(r"\bpalette\.MARK\b|\bMARK\[")
+
+
+def mark_readers(root: Path) -> set[str]:
+    """Every Python or JS file outside tests/ and palette.py that reads MARK."""
+    found = set()
+    for path in list(root.rglob("*.py")) + list(root.rglob("*.js")):
+        rel = path.relative_to(root).as_posix()
+        if rel.startswith(("tests/", ".venv/", "build/", "node_modules/")) or rel == "fcpxml/palette.py":
+            continue
+        if MARK_USE.search(path.read_text(encoding="utf-8", errors="replace")):
+            found.add(rel)
+    return found
+
+
+def test_only_the_logo_and_the_card_read_the_mark():
+    assert mark_readers(REPO) == MARK_READERS
+
+
+def test_the_mark_reader_rule_can_go_red(tmp_path):
+    """Mutation check: the app reaching for the logo's red is caught."""
+    (tmp_path / "fcpxml").mkdir()
+    (tmp_path / "fcpxml" / "timeline_app.py").write_text('red = palette.MARK["red"]\n', encoding="utf-8")
+    assert mark_readers(tmp_path) == {"fcpxml/timeline_app.py"}
+
+
+def test_the_mark_is_a_red_and_near_blacks():
+    mark = palette.MARK
+    assert _is_red(mark["red"])
+    assert mark["white"] == "#FFFFFF"
+    for name in ("tile", "edge", "panel", "lane"):
+        assert palette.is_neutral(mark[name], tolerance=8) and palette.luminance(mark[name]) < 0.05, name
+    # the card sets its install chip in the mark's red on the black ground
+    assert palette.contrast(mark["red"], palette.dark("ground")) >= 4.5
+    assert not set(mark.values()) & {v.upper() for v in palette.RETIRED}
 
 
 VERSION = re.compile(r"\d+\.\d+")

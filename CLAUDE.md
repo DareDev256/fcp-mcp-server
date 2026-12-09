@@ -445,9 +445,8 @@ and it is not done in the middle.
 7. **The front door is generated, never hand-edited.** `docs/assets/social-card.png`
    comes from `scripts/social_card.py` (no version, no star count: a number
    in an image goes stale on upload); `logo.svg`/`logo-400.png` from
-   `scripts/logo.py` (the README header's red clapperboard, `logo-red.svg` /
-   `logo-red-400.png` since 0.40.0, is copied from its own generator outside
-   the repo and is not drawn by `scripts/logo.py`); the hero, its still and the card frame (conversation beside timeline) from
+   `scripts/logo.py` (the red clapperboard since 0.40.0, in `palette.MARK`,
+   the logo's own colours, which only the logo and the card may read); the hero, its still and the card frame (conversation beside timeline) from
    `demo/hero/build.py`. GitHub has no API to set the card: when it changes,
    upload it in Settings -> Social preview, then `scripts/check_social_preview.py`
    must exit 0. A release with no Claude Desktop capture says "not verified in

@@ -49,11 +49,12 @@ Minor release: two new operations, nothing existing changes its output. 111 oper
   clip reads `144f` and the cut at 6:00 reads `rec 00:00:04:24`. `look` is not affected. Not fixed in this release.
 
 ### Docs
-- **The README is rebuilt to read fast: 1,366 lines down to 443 (`wc -l`), nothing cut.** The first screen is
+- **The README is rebuilt to read fast: 1,366 lines down to 435 (`wc -l`), nothing cut.** The first screen is
   the logo, the promise, the install command and the hero. The top 150 lines carry what the server does, a
   six-row table of requests and the calls they run, and the two new operations, each with a real reply run on
-  this release on 2026-12-09: `docs/assets/find-footage-reply.png` (the `find_footage` text, set in type word
-  for word, with the text beside it) and `docs/assets/look-cut.png` (the picture `look` returns). The rest moved:
+  this release on 2026-12-09: `docs/assets/find-footage-reply.png` (the `find_footage` text on the repo's own
+  demo footage, the four clips in `demo/hero/footage` copied to a drive folder, set in type word for word, with
+  the text beside it) and `docs/assets/look-cut.png` (the picture `look` returns). The rest moved:
   the groups, all operations, built-in prompts, prompt cookbook, generative fill, MCP tasks and skills,
   timestamp parsing and environment variables to `docs/TOOLS.md`; the proof pictures and the MCP Apps timeline
   to `docs/PREVIEW.md`; what Claude reads, Live mode, the round trip, design rules, the code layout and the
@@ -61,12 +62,20 @@ Minor release: two new operations, nothing existing changes its output. 111 oper
   `docs/ROADMAP.md`. The other install configs, where the timeline draws, the recording against Final Cut, the
   security matrix and the known issues fold into `<details>`. Every relative link, image and anchor in the
   README and the five new pages resolves.
-- The README header shows the new red clapperboard logo (`docs/assets/logo-red.svg` and `logo-red-400.png`,
-  copied from its own generator; `scripts/logo.py` does not draw it). The frozen `logo*.svg` and
-  `logo*-400.png`, the social card and the badge colour are unchanged: `tests/test_front_door.py` pins the
-  first two and `fcpxml/palette.py` holds the badge token.
+- **The front door is red.** `scripts/logo.py` draws James's red clapperboard (a striped clapper arm over a
+  timeline tile with two red clips, a playhead and a `>_` prompt) in place of the 0.14 cyan layout, and
+  writes `logo.svg`, `logo-400.png`, `logo-small.svg` and `logo-small-400.png`; the README header shows
+  `logo-400.png`. Its colours are `palette.MARK`, kept out of `TOKENS` so they never reach the app, and
+  `tests/test_palette.py` lets only the logo and the card read them. The social card is regenerated with the
+  red mark and the install chip in the mark's red (5.7:1 on the black ground); its picture, the app's own
+  frame, keeps its cyan. `tests/test_front_door.py` moves the five pins in the same commit; `card-frame.png`
+  is unchanged.
+- **The badges are red: `badge` is `#D70015`** (it was `#33EBFF`). shields.io draws white text on anything
+  under its brightness line, and the logo's `#FF2D3F` would take white at 3.68:1; `#D70015` takes it at
+  5.38:1. `tests/test_palette.py` now asserts the badge is red and that the text shields draws on it reads at
+  4.5:1 or better, and goes red on `#FF2D3F` and on the old cyan.
 - Counts read again from the code: the first screen said 182 security tests, `pytest tests/test_security.py
-  --collect-only` collects 195; the README now gives 3,106 tests across 123 test files (collected
+  --collect-only` collects 195; the README now gives 3,109 tests across 123 test files (collected
   2026-12-09).
 - The ffmpeg requirement now names the preview pictures and `look`, and says `find_footage` reads lengths
   with ffprobe.
