@@ -1072,6 +1072,285 @@ def scene_strip(rows: list, out_dir: Path, fps=24, *, scenes: Optional[list] = N
     return out
 
 
+# ---- the look strip: the frames either side of one cut -------------------------------------
+
+LOOK_PER_SIDE = 3            # frames each side of the cut, at most
+LOOK_STEP = 6                # output frames between two frames of one side, by default
+LOOK_STEP_MAX = 48
+LOOK_FRAME_W, LOOK_FRAME_H = 192, 108
+LOOK_SLOT = 196              # one frame and its labels: "rec 00:00:00:00" is 180 px in the 24 px face
+LOOK_CUT_GAP = 24            # the cut line stands in this gap between the two sides
+LOOK_FLASH = 6               # a picture held fewer frames than this between two others is a flash
+
+
+@dataclass(frozen=True)
+class Cut:
+    """A change of the picture as it is SEEN (connected clips included, from
+    :func:`picture_runs`). ``frame`` is the output frame of the first frame
+    after the cut; ``before``/``after`` are the layers on screen, top first."""
+
+    number: int           # 1-based, in record order
+    frame: int
+    before: tuple
+    after: tuple
+    held_before: int      # frames the outgoing picture held
+    held_after: int       # frames the incoming picture holds
+    last: bool            # the incoming picture runs to the end of the timeline
+
+
+def cut_points(graph) -> list:
+    """Every cut of the picture, in record order."""
+    runs = picture_runs(graph)
+    return [Cut(i, runs[i][0], tuple(runs[i - 1][2]), tuple(runs[i][2]),
+                runs[i - 1][1] - runs[i - 1][0], runs[i][1] - runs[i][0], i == len(runs) - 1)
+            for i in range(1, len(runs))]
+
+
+def edge_time(graph, k: int) -> Fraction:
+    """The exact timeline instant at output frame ``k``: the clip edge that
+    falls there (the picture changes at an edge), else the frame's own
+    instant on the 24 fps grid the cuts are found on."""
+    for s in video_segments(graph):
+        for t in (s.tl_in, s.tl_out):
+            if frame_of(t) == k:
+                return t
+    return Fraction(k, fg.FPS)
+
+
+def cut_time(graph, cut: Cut) -> Fraction:
+    """Where the cut is on the timeline, exactly (not on the 24 fps grid):
+    the incoming clip's in-point or the outgoing clip's out-point when the
+    cut is that edge, else whichever clip edge falls on its frame."""
+    into = cut.after[0] if cut.after else None
+    out = cut.before[0] if cut.before else None
+    if into is not None and frame_of(into.tl_in) == cut.frame:
+        return into.tl_in
+    if out is not None and frame_of(out.tl_out) == cut.frame:
+        return out.tl_out
+    return edge_time(graph, cut.frame)
+
+
+def _file_point(segment, at: Fraction, edge: str):
+    """Where in its file ``segment`` is at the cut at instant ``at``: its
+    exact out- or in-point when the cut is that edge of the clip, else the
+    file time there (a connected clip starting over it)."""
+    if segment is None:
+        return None
+    if edge == "out" and segment.tl_out == at:
+        return segment.file_time(segment.duration)
+    if edge == "in" and segment.tl_in == at:
+        return segment.file_in
+    return segment.file_time(at - segment.tl_in)
+
+
+def join_key(cut: Cut, graph=None) -> Optional[tuple]:
+    """What a join IS, wherever it sits on the record: the file and file time
+    the picture leaves, and the file and file time it comes in at. A ripple
+    upstream moves a cut down the record without changing its join.
+
+    None when either side's file time is not exact (a retimed, compound,
+    multicam or synced clip): such a join cannot be compared, so it always
+    counts as changed."""
+    out = cut.before[0] if cut.before else None
+    into = cut.after[0] if cut.after else None
+    if any(s is not None and s.approximate for s in (out, into)):
+        return None
+    at = cut_time(graph, cut) if graph is not None else Fraction(cut.frame, fg.FPS)
+
+    def name(s):
+        return None if s is None else (s.source or s.label)
+
+    return (name(out), _file_point(out, at, "out"), name(into), _file_point(into, at, "in"))
+
+
+def changed_cuts(graph, earlier) -> list:
+    """The cuts of ``graph`` whose join is not a join of ``earlier``; a join
+    with no exact file time (join_key None) is always changed."""
+    seen = {k for k in (join_key(c, earlier) for c in cut_points(earlier)) if k is not None}
+    return [c for c in cut_points(graph) if (k := join_key(c, graph)) is None or k not in seen]
+
+
+def layers_at_time(graph, t: Fraction, height: int = 720) -> list:
+    """:func:`layers_at` at an exact timeline instant, not an output frame."""
+    present = sorted([s for s in video_segments(graph) if s.tl_in <= t < s.tl_out], key=lambda s: -s.lane)
+    out = []
+    for s in present:
+        out.append(s)
+        if covers(graph, s, height):
+            break
+    return out
+
+
+def strip_frames(graph, cut: Cut, per_side: int = LOOK_PER_SIDE, step: int = LOOK_STEP, fps=24) -> list:
+    """The frames a cut's strip shows, on the TIMELINE's own frame grid
+    (``fps``): ``per_side`` each side, ``step`` timeline frames apart, the
+    last frame before the cut beside the first after it. Each with its
+    timeline frame number and instant, the layer on top there and the file
+    time it plays."""
+    rate = rational_fps(fps)
+    first_after = math.ceil(cut_time(graph, cut) * rate)
+    last = max(0, math.ceil(graph.total * rate) - 1)
+    picks = [("before", first_after - 1 - step * (per_side - 1 - j)) for j in range(per_side)]
+    picks += [("after", first_after + step * j) for j in range(per_side)]
+    out, used = [], set()
+    for side, n in picks:
+        n = min(max(n, 0), last)
+        if n in used:
+            continue
+        used.add(n)
+        t = Fraction(n) / rate
+        layers = tuple(layers_at_time(graph, t))
+        top = layers[0] if layers else None
+        into = t - top.tl_in if top is not None else None
+        out.append({"frame": n, "t": t, "side": side, "layers": layers, "segment": top, "into": into,
+                    "file_t": top.file_time(into) if top is not None else None})
+    return out
+
+
+def held_after(graph, cut: Cut, fps=24) -> int:
+    """Timeline frames the incoming picture holds, from the exact instants of
+    this cut and the next change (the runs are found on the 24 fps grid)."""
+    k = cut.frame + cut.held_after
+    into = cut.after[0] if cut.after else None
+    if k >= graph.total_frames:
+        end = graph.total
+    elif into is not None and frame_of(into.tl_out) == k:
+        end = into.tl_out
+    else:
+        end = edge_time(graph, k)
+    return int((end - cut_time(graph, cut)) * rational_fps(fps) + Fraction(1, 2))
+
+
+def cut_strip(graph, cut: Cut, out_path: str, *, fps=24, total: int = 0, project: str = "", sha: str = "",
+              per_side: int = LOOK_PER_SIDE, step: int = LOOK_STEP, source_fps=None) -> dict:
+    """One picture of one cut: the frames of the clip that ENDS at the cut,
+    the cut line, the frames of the clip that STARTS there, each read from
+    its SOURCE MEDIA at the file time the edit plays there, on the
+    timeline's own frame grid, with its record time (cyan) and source time
+    under it. ``fps`` is the timeline's rate; ``source_fps(path)`` gives a
+    file's own rate (which frame a source time names), 24 when not given.
+    A frame of a retimed, compound, multicam or synced clip is not the one
+    Final Cut shows: it gets no source time and a red note says why.
+    Returns {"path", "raster", "frames", "problems", "marks", "approximate"}."""
+    if not 1 <= per_side <= LOOK_PER_SIDE:
+        raise ValueError(f"frames must be 1 to {LOOK_PER_SIDE} a side, got {per_side}")
+    if not 1 <= step <= LOOK_STEP_MAX:
+        raise ValueError(f"step must be 1 to {plural(LOOK_STEP_MAX, 'frame')}, got {step}")
+    if shutil.which("ffmpeg") is None:
+        return {"path": None, "raster": None, "frames": [], "problems": [], "marks": [], "approximate": []}
+    rate_of = source_fps or (lambda _source: 24)
+    f = rs.face(24)
+    margin, gap = 16, 4
+    group_w = per_side * LOOK_SLOT
+    width = 2 * margin + 2 * group_w + LOOK_CUT_GAP
+    inner = width - 2 * margin
+    right_x = margin + group_w + LOOK_CUT_GAP
+    picks = strip_frames(graph, cut, per_side, step, fps)
+    approximate = []  # (why, clip) for every clip here whose frames are not exact
+    for pick in picks:
+        top = pick["segment"]
+        if top is not None and top.approximate and (top.approximate, lane_name(top)) not in approximate:
+            approximate.append((top.approximate, lane_name(top)))
+
+    lead = f"cut #{cut.number}" + (f" of {total}" if total else "") + " at "
+    rec = "rec " + timecode(cut_time(graph, cut), fps)
+    meta = wrap_items([x for x in (project, f"sha256 {sha}" if sha else "",
+                                   f"{plural(per_side, 'frame')} a side, {length_label(step)} apart",
+                                   "source media, red: not exact" if approximate else "read from the source media")
+                       if x], f, inner)
+    notes = []  # (line, colour)
+    for t in graph.transitions:
+        if t.start <= cut.frame < t.end:
+            notes += [(line, MUTE) for line in rs.fit(
+                f"{t.name or 'a transition'} ({length_label(t.end - t.start)}) plays over this cut; "
+                "each frame shows its own side's clip", f, inner)]
+    for why, clip in approximate:
+        notes += [(line, DANGER) for line in rs.fit(f"{why} ({clip})", f, inner)]  # red: failure (frame not exact)
+    name_before, name_after = picture_name(cut.before), picture_name(cut.after)
+    held = held_after(graph, cut, fps)
+    if cut.after and not cut.last and held < LOOK_FLASH:
+        notes += [(line, DANGER) for line in rs.fit(  # red: failure (a flash frame)
+            f"flash: {name_after} is on for {length_label(held)}", f, inner)]
+    heads = [rs.fit(f"ends: {name_before}", f, group_w - 8), rs.fit(f"starts: {name_after}", f, group_w - 8)]
+
+    def labels(pick) -> list:
+        """(text, colour) under one frame: rec (cyan), src (none when the
+        frame is not exact), and its clip's name when it is not the one its
+        side is headed with."""
+        rows = [("rec " + timecode(pick["t"], fps), ACCENT)]
+        top = pick["segment"]
+        if top is None:
+            return rows
+        if not top.approximate:
+            rows.append(("src " + timecode(top.src_in + pick["into"], rate_of(top.source)), MUTE))
+        own = picture_name(pick["layers"])
+        if own != (name_before if pick["side"] == "before" else name_after):
+            # wrapped short of the slot's edges, so a name under the next frame never runs into it
+            rows += [(line, MUTE) for line in rs.fit(own, f, LOOK_SLOT - 2 * MARK_CLEAR)]
+        return rows
+
+    label_rows = [labels(p) for p in picks]
+    y_heads = margin + (1 + len(meta) + len(notes)) * f.height + 8
+    y_frames = y_heads + max(len(h) for h in heads) * f.height + gap
+    y_labels = y_frames + LOOK_FRAME_H + gap
+    height = y_labels + max(len(rows) for rows in label_rows) * f.height + margin
+    r = rs.Raster.filled(width, height, GROUND)
+
+    y = margin
+    r.text(lead, f, margin, y, INK)
+    r.text(rec, f, margin + f.measure(lead), y, ACCENT)
+    y += f.height
+    for line in meta:
+        r.text(line, f, margin, y, MUTE)
+        y += f.height
+    for line, colour in notes:
+        r.text(line, f, margin, y, colour)  # red: failure (a flash frame) when the note is the flash
+        y += f.height
+    for x0, lines in ((margin, heads[0]), (right_x, heads[1])):
+        for i, line in enumerate(lines):
+            r.text(line, f, x0, y_heads + i * f.height, INK)
+
+    cut_x = margin + group_w + LOOK_CUT_GAP // 2 - 1
+    r.fill(cut_x, y_frames - gap, 2, LOOK_FRAME_H + 2 * gap, ACCENT)
+    marks = [(cut_x, y_frames - gap, 2, LOOK_FRAME_H + 2 * gap, "cut line")]
+
+    befores = [p for p in picks if p["side"] == "before"]
+    afters = [p for p in picks if p["side"] == "after"]
+    slots = {id(p): margin + (per_side - len(befores) + j) * LOOK_SLOT for j, p in enumerate(befores)}
+    slots.update({id(p): right_x + j * LOOK_SLOT for j, p in enumerate(afters)})
+    frames_out = []
+    for pick, rows in zip(picks, label_rows):
+        slot = slots[id(pick)]
+        fx = slot + (LOOK_SLOT - LOOK_FRAME_W) // 2
+        top = pick["segment"]
+        note, colour = "", MUTE
+        if top is None:
+            r.fill(fx, y_frames, LOOK_FRAME_W, LOOK_FRAME_H, PANEL)
+            note = "black"
+        elif top.missing or not top.source or not Path(top.source).is_file():
+            r.fill(fx, y_frames, LOOK_FRAME_W, LOOK_FRAME_H, PANEL)
+            note, colour = "media missing", DANGER  # red: failure (the clip's media is missing)
+        else:
+            pic = exact_frame(top.source, pick["file_t"], rate_of(top.source), LOOK_FRAME_W, LOOK_FRAME_H)
+            if pic is not None:
+                r.paste(pic, fx, y_frames)
+            else:
+                r.fill(fx, y_frames, LOOK_FRAME_W, LOOK_FRAME_H, PANEL)
+                note, colour = "no frame read", DANGER  # red: failure (ffmpeg read no frame)
+        if note:
+            r.text(note, f, fx + (LOOK_FRAME_W - f.measure(note)) // 2,
+                   y_frames + (LOOK_FRAME_H - f.height) // 2, colour)  # red: failure (missing media or no frame)
+        for i, (text, tint) in enumerate(rows):
+            r.text(text, f, slot + (LOOK_SLOT - f.measure(text)) // 2, y_labels + i * f.height, tint)
+        frames_out.append({"frame": pick["frame"], "side": pick["side"], "x": fx, "y": y_frames,
+                           "w": LOOK_FRAME_W, "h": LOOK_FRAME_H, "file_t": pick["file_t"],
+                           "source": top.source if top is not None else None, "labels": [t for t, _ in rows],
+                           "approximate": top.approximate if top is not None else ""})
+    problems = rs.legibility_problems(r) + rs.collisions(r) + mark_problems(r.runs, marks)
+    return {"path": r.save(out_path), "raster": r, "frames": frames_out, "problems": problems, "marks": marks,
+            "approximate": [f"{why} ({clip})" for why, clip in approximate]}
+
+
 # ---- burn-in -----------------------------------------------------------------------------
 
 BURN_PAD = 8

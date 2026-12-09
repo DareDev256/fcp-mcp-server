@@ -175,13 +175,16 @@ def test_the_requirements_check_can_go_red():
 # picture only with --card); changing one is a deliberate act that updates
 # this pin in the same commit. Thawed once, in round 7 (the bench thumbnail;
 # the card at 390: a 32 px install chip, no ruler times), and re-pinned.
+# Thawed again in 0.40.0 (James's red clapperboard, the coordinator's call):
+# scripts/logo.py draws the red mark, the card takes it and a red install
+# chip; card-frame.png (the app's own frame) is unchanged.
 FROZEN = {
-    "docs/assets/social-card.png": "4c420049baa5a26eab7ea688ded966d76250a5891bd644a739b3a49efa9456aa",
+    "docs/assets/social-card.png": "753eb46bd8f9a7ae56d79135e1a0f56b8210c50b61c0f6381f3cadd61c9adb87",
     "docs/assets/card-frame.png": "e9ffc9d75601a40a10e18640baccd2435e8f961b50e8adbbf694dbfb9d489c5c",
-    "docs/assets/logo.svg": "fa7c7916d339e37bbcef2abfc80ca4334d7a3d82cfe1b9365213b3054d6bcaa9",
-    "docs/assets/logo-small.svg": "15cfe199da6a7e1d1996e79befe75725f5da3e0cc3f13852046a15ccdcfd99cb",
-    "docs/assets/logo-400.png": "4302206c442cee1153a97d1a0225dd746e45e84a56ec335c33b61fce616563a6",
-    "docs/assets/logo-small-400.png": "bce6db1124c1f8e197d6c798aba1c7ce3f7df737f01d2b20267decf253402cb3",
+    "docs/assets/logo.svg": "8bab47aa0cd860ec893f10bdf354bdab149dbe7e79a2f89737bb6ffb95200c71",
+    "docs/assets/logo-small.svg": "a773c7d1762f4f10bcf54629007c584bc6d2ab431a6047f90a80f7fbb31d5cd3",
+    "docs/assets/logo-400.png": "62c73d3ece3c195f02f357c21b5b787aee3fd6324aa2f791b35b1074ddab7937",
+    "docs/assets/logo-small-400.png": "14a93565fa387f9d711d70de36ac6a00e1e41a88aa392720d824e128670ad563",
 }
 
 

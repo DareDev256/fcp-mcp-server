@@ -2,6 +2,86 @@
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-09
+
+Minor release: two new operations, nothing existing changes its output. 111 operations in the same 15 groups.
+
+### Added
+- **`preview.look`**: the agent looks at its own cuts before it says done. One filmstrip per cut, returned as an
+  image block plus its path: on the left the frames of the clip that ends at the cut (headed `ends: <clip>`), on
+  the right the frames of the clip that starts there (`starts: <clip>`), `frames` 1 to 3 a side and `step` frames
+  apart, on the timeline's own frame grid (the last frame before a cut at 6:00 on a 30 fps timeline is 5:29). Each
+  frame is read from the SOURCE MEDIA at the file time the edit plays there, with its record time and source time
+  under it; the strip also shows the cut line, a transition that plays over the cut, and a flash said in red and
+  counted in timeline frames. A cut is a change of the picture as seen (connected clips included). Which cuts: every
+  cut; the ones named in `cuts`; or, with `before` (an earlier file of the timeline), the ones whose join changed. A
+  join is the file and file time the picture leaves and the file and file time it comes in at, so a ripple
+  upstream moves a cut without changing it. Four cuts a call, one inline picture each; the rest are named for the
+  next call (`cuts=[...]`). `before` goes through the same path validator as `filepath`; the pictures land in the
+  private preview cache. It looks once: repairing and looking again, three passes at most, is the caller's loop.
+  **Frames that are not exact are said to be.** A retimed clip (a `<timeMap>`), a compound clip (`ref-clip`), a
+  multicam clip (`mc-clip`) or a synced clip (`sync-clip`) is not read at the frame Final Cut shows, so such a
+  frame gets no source time, a red note names why ("retimed: frame not exact", "compound clip: inner frame not
+  read", "multicam: angle frame not exact"), the reply repeats it in place of the source time and drops "every
+  frame read from the source media", and its join always counts as changed. The parser now records each clip's
+  element and whether it carries a `<timeMap>`.
+- **`find.find_footage`**: what is on a drive, by shoot day, newest first. A read-only walk of a folder or drive
+  for video and photos with each file's kind, length (ffprobe), size, time and path; filters `kind`, `date` or
+  `since`/`until` (YYYY-MM-DD), `name`, and `limit` (200, at most 2000; what it leaves out is counted). Ported from
+  work-timeline's drive view with its safety rules: only a drive under /Volumes or a folder in the home folder,
+  judged on the real path, resolved once and walked as resolved; never a private folder (`Library`, `Keychains`,
+  `.ssh`, `.secrets`, `.aws`, `.gnupg`, `.config` and others) asked for or reached by the walk, the names compared
+  the way the Mac's disk compares them (case folded and Unicode-normalised, so `.ſsh` with a long s is `.ssh`);
+  bundles, proxy folders, hidden folders and symlinks are not entered, and a folder asked for inside a bundle or a
+  hidden folder is refused; a file under 30 KB is a thumbnail. Bounded: the walk stops at the discovery cap
+  (`FCP_MAX_DISCOVERY_FILES`), at `FCP_MAX_FOOTAGE_VISITS` names looked at (new, default 200,000) or after 25 s,
+  and says which, and that "newest first" is then newest among the files it reached; ffprobe gets 20 s for the
+  whole listing, after which a length is `?` and the reply says so; a file iCloud holds but this disk does not is
+  listed `in iCloud` and never probed (reading it would download it). Nothing is written to the folder. The
+  server's listing sandbox (`FCP_PROJECTS_DIR(S)`) applies on top. stdlib and ffprobe only.
+
+### Changed
+- The `preview` and `find` group descriptions were reworded to make room for the two actions inside the schema
+  budget (30,704 of 30,714 characters, the budget not raised); no operation's behaviour changed.
+
+### Known issues
+- `preview_sheet` labels a timeline that is not 24 fps on the proxy's 24 fps grid: on a 30 fps timeline a 6 s
+  clip reads `144f` and the cut at 6:00 reads `rec 00:00:04:24`. `look` is not affected. Not fixed in this release.
+
+### Docs
+- **The README is rebuilt to read fast: 1,366 lines down to 435 (`wc -l`), nothing cut.** The first screen is
+  the logo, the promise, the install command and the hero. The top 150 lines carry what the server does, a
+  six-row table of requests and the calls they run, and the two new operations, each with a real reply run on
+  this release on 2026-12-09: `docs/assets/find-footage-reply.png` (the `find_footage` text on the repo's own
+  demo footage, the four clips in `demo/hero/footage` copied to a drive folder, set in type word for word, with
+  the text beside it) and `docs/assets/look-cut.png` (the picture `look` returns). The rest moved:
+  the groups, all operations, built-in prompts, prompt cookbook, generative fill, MCP tasks and skills,
+  timestamp parsing and environment variables to `docs/TOOLS.md`; the proof pictures and the MCP Apps timeline
+  to `docs/PREVIEW.md`; what Claude reads, Live mode, the round trip, design rules, the code layout and the
+  tests to `docs/HOW-IT-WORKS.md`; when to use it and the comparisons to `docs/COMPARE.md`; the roadmap to
+  `docs/ROADMAP.md`. The other install configs, where the timeline draws, the recording against Final Cut, the
+  security matrix and the known issues fold into `<details>`. Every relative link, image and anchor in the
+  README and the five new pages resolves.
+- **The front door is red.** `scripts/logo.py` draws James's red clapperboard (a striped clapper arm over a
+  timeline tile with two red clips, a playhead and a `>_` prompt) in place of the 0.14 cyan layout, and
+  writes `logo.svg`, `logo-400.png`, `logo-small.svg` and `logo-small-400.png`; the README header shows
+  `logo-400.png`. Its colours are `palette.MARK`, kept out of `TOKENS` so they never reach the app, and
+  `tests/test_palette.py` lets only the logo and the card read them. The social card is regenerated with the
+  red mark and the install chip in the mark's red (5.7:1 on the black ground); its picture, the app's own
+  frame, keeps its cyan. `tests/test_front_door.py` moves the five pins in the same commit; `card-frame.png`
+  is unchanged.
+- **The badges are red: `badge` is `#D70015`** (it was `#33EBFF`). shields.io draws white text on anything
+  under its brightness line, and the logo's `#FF2D3F` would take white at 3.68:1; `#D70015` takes it at
+  5.38:1. `tests/test_palette.py` now asserts the badge is red and that the text shields draws on it reads at
+  4.5:1 or better, and goes red on `#FF2D3F` and on the old cyan.
+- Counts read again from the code: the first screen said 182 security tests, `pytest tests/test_security.py
+  --collect-only` collects 195; the README now gives 3,109 tests across 123 test files (collected
+  2026-12-09).
+- The ffmpeg requirement now names the preview pictures and `look`, and says `find_footage` reads lengths
+  with ffprobe.
+- The old "See It In Action" health check, now in `docs/TOOLS.md`, is marked illustrative: it was never a
+  recorded run.
+
 ## [0.39.0] - 2026-12-07
 
 Minor release: `diagnose` can now report WARN or FAIL on files it used to pass (the new Source range check).

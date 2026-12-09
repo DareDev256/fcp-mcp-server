@@ -1,14 +1,24 @@
 """The preview tool group — the loop's eyes.
 
-Five actions, one job: let the operator (and the model, which takes no video)
+Six actions, one job: let the operator (and the model, which takes no video)
 evaluate an edit without opening Final Cut Pro. Since 0.32 every picture
 carries the edit's names, timecodes and cuts, drawn by the server
 (fcpxml/proofs.py), and comes back as an MCP image block as well as a path.
 preview_check is the important one — it reads the SOURCE MEDIA, so a fix is
 confirmed from an image rather than from re-parsing our own output.
+
+look (0.40) is the agent checking its own cuts before it says done: one
+filmstrip per cut, the clip that ends there and the clip that starts there,
+read from the source media like preview_check, for every cut, the ones
+named, or the ones whose join changed against ``before`` (an earlier file of
+the timeline). A frame of a retimed, compound, multicam or synced clip is
+not exact and is marked so in red, never labelled with a source time. It
+looks once; repairing and looking again (three passes at most) is the
+caller's loop, not the tool's.
 """
 
 import base64
+import json
 import re
 import subprocess
 from fractions import Fraction
@@ -358,17 +368,128 @@ async def handle_preview_timeline(args: dict):
     return text_result(proofs.text_timeline(timeline, graph, TIMELINE_WIDTH, filepath=args.get("filepath") or ""))
 
 
+# Cuts looked at in one call: each comes back as one inline picture, so the
+# cap is the inline cap. The rest are named for the next call, never dropped.
+LOOK_MAX = IMAGE_BLOCKS_MAX
+
+
+def _cut_numbers(named, count: int):
+    """The cut numbers a caller named, or None when they are not 1..count."""
+    if not isinstance(named, list) or not named:
+        return None
+    if not all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= count for n in named):
+        return None
+    return named
+
+
+async def handle_look(args: dict):
+    """One filmstrip per cut, read from the source media: every cut, the ones
+    named in ``cuts``, or the ones whose join changed against ``before``."""
+    filepath = args.get("filepath")
+    timeline, message = _timeline_or_message(filepath)
+    if timeline is None:
+        return text_result(message)
+    try:
+        per_side = int(args.get("frames", proofs.LOOK_PER_SIDE))
+        step = int(args.get("step", proofs.LOOK_STEP))
+    except (TypeError, ValueError):
+        return text_result("frames and step must be whole numbers.")
+    graph = filtergraph.compile_timeline(timeline)
+    cuts = proofs.cut_points(graph)
+    name = Path(str(filepath)).name
+    if not cuts:
+        return text_result(f"No cuts in {name}: the picture never changes.")
+
+    chosen, why = [], []
+    named = args.get("cuts")
+    if named is not None:
+        numbers = _cut_numbers(named, len(cuts))
+        if numbers is None:
+            return text_result(f"cuts must be numbers from 1 to {len(cuts)} (as look lists them), got {named!r}.")
+        chosen += [cuts[n - 1] for n in numbers]
+        why.append("named")
+    before = args.get("before")
+    if before:
+        earlier, message = _timeline_or_message(before)
+        if earlier is None:
+            return text_result(f"before: {message}")
+        changed = proofs.changed_cuts(graph, filtergraph.compile_timeline(earlier))
+        if not changed and not chosen:
+            return text_result(f"No cut changed against {Path(str(before)).name}: nothing to look at "
+                               f"({plural(len(cuts), 'cut')} in {name}).")
+        chosen += changed
+        why.append(f"changed against {Path(str(before)).name}")
+    if named is None and not before:
+        chosen, why = list(cuts), ["every cut"]
+    chosen = sorted({c.number: c for c in chosen}.values(), key=lambda c: c.number)
+    looked, rest = chosen[:LOOK_MAX], chosen[LOOK_MAX:]
+
+    fps = getattr(timeline, "frame_rate", 24) or 24
+    tag = proofs.short_hash(str(filepath))
+    rates: dict = {}
+
+    def rate_of(source: str):
+        if source not in rates:
+            facts = render.stream_facts(source) if source and Path(source).is_file() else None
+            rates[source] = (facts or {}).get("fps") or 24
+        return rates[source]
+
+    lines, not_exact = [], []
+    pictures, paths = [], []
+    for cut in looked:
+        target = str(render.cache_dir() / f"look_{tag}_{cut.number:02d}.png")
+        try:
+            out = proofs.cut_strip(graph, cut, target, fps=fps, total=len(cuts), project=str(timeline.name or name),
+                                   sha=tag, per_side=per_side, step=step, source_fps=rate_of)
+        except ValueError as exc:
+            return text_result(str(exc))
+        rec = proofs.timecode(proofs.cut_time(graph, cut), fps)
+        # each side: the clip that ends or starts at the cut, and where in its
+        # file the join is (the last frame it ends on, the first it starts on)
+        frames = out.get("frames", [])
+        ends = [f for f in frames if f["side"] == "before"][-1:]
+        starts = [f for f in frames if f["side"] == "after"][:1]
+        row = f"#{cut.number} rec {rec}"
+        for label, layers, picked in (("ends", cut.before, ends), ("starts", cut.after, starts)):
+            row += f"{' ·' if label == 'starts' else ''} {label}: {proofs.picture_name(layers)}"
+            src = [t for t in (picked[0]["labels"] if picked else []) if t.startswith("src ")]
+            if picked and picked[0].get("approximate"):
+                row += f" ({picked[0]['approximate']})"
+            elif src:
+                row += f" ({src[0]})"
+        not_exact += [n for n in out.get("approximate", []) if n not in not_exact]
+        if not out.get("path"):
+            lines.append(row + " · no picture: ffmpeg is not on PATH")
+            continue
+        if out["problems"]:
+            row += " · legibility: " + "; ".join(out["problems"])
+        lines.append(f"{row} · {out['path']}")
+        pictures.append(proofs.fit_for_model(out["raster"]))
+        paths.append(out["path"])
+    read = (f"frames read from the source media, {per_side} a side, {proofs.length_label(step)} apart; "
+            f"NOT EXACT, marked red: {'; '.join(not_exact)}." if not_exact else
+            f"every frame read from the source media, {per_side} a side, {proofs.length_label(step)} apart.")
+    lines.insert(0, f"look: {plural(len(looked), 'cut')} of {len(cuts)} in {name} ({' and '.join(why)}); {read}")
+    if rest:
+        lines.append(f"{plural(len(rest), 'more cut')} not looked at: next call cuts="
+                     f"{json.dumps([c.number for c in rest])}")
+    _open_beside_terminal(paths)
+    return _with_images("\n".join(lines), pictures)
+
+
 ACTIONS = {
     "preview_render": handle_preview_render,
     "preview_sheet": handle_preview_sheet,
     "preview_frame": handle_preview_frame,
     "preview_check": handle_preview_check,
     "preview_timeline": handle_preview_timeline,
+    "look": handle_look,
 }
 
 DESCRIPTION = (
-    "See the edit without opening Final Cut Pro; pictures come back inline: a "
-    "720p proxy (burn_in), a labelled sheet of every clip (layout: phone), a "
-    "frame (burn), or a filmstrip+waveform check of the SOURCE MEDIA (cut; "
-    "filepath: what the edit removed). Confirms a fix."
+    "See the edit without Final Cut Pro, pictures inline: a 720p proxy "
+    "(burn_in), a labelled sheet of every clip (layout: phone), a frame "
+    "(burn), a filmstrip+waveform check of the SOURCE MEDIA (cut; filepath: "
+    "what the edit removed), or look (cuts, before: an earlier file): each "
+    "cut's source frames before you say done."
 )

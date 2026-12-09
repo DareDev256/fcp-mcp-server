@@ -23,6 +23,7 @@ from fcpxml.media_intel import file_in_point, media_src_to_path
 from fcpxml.models import TimeValue
 from fcpxml.rough_cut import RoughCutGenerator
 from fcpxml.words import plural
+from tools import footage as _footage
 from tools import media as _media
 from tools import scenes as _scenes
 from tools._common import parse_project, text_result
@@ -386,16 +387,16 @@ ACTIONS = {
     "find_index": handle_find_index,
     "find_shots": handle_find_shots,
     "find_to_timeline": handle_find_to_timeline,
+    "find_footage": _footage.handle_find_footage,
 }
 
 DESCRIPTION = (
     "Natural-language shot search. find_shots (filepath, query, limit=10, "
-    "visual=false, clip_name?) ranks moments by what was said (transcript), what "
-    "was logged (names, keywords, notes, markers, audio events) and, when a local "
-    "vision model is installed, what the frames look like — the first line of "
-    "every result names which tiers answered and why one could not. find_index "
-    "(captions=true, backend) warms scenes and captions and reports which clips "
-    "have no transcript (it never transcribes or goes online). find_to_timeline "
-    "(min_source_separation=1, output_path?) assembles the hits into a _found "
-    "selects reel and reports its diversity score."
+    "visual=false, clip_name?) ranks moments by what was said, what was logged "
+    "(names, keywords, notes, markers, audio events) and, with a local vision "
+    "model, the frames; line one names the tiers used and why one could not. "
+    "find_index (captions=true, backend) warms scenes and captions, lists clips "
+    "with no transcript (never transcribes). find_to_timeline builds a _found "
+    "reel. find_footage (directory, kind, date|since|until, name) lists a drive's "
+    "media by day shot, read only."
 )

@@ -727,6 +727,12 @@ class Clip:
     # sound. On the primary storyline it still takes its time (black,
     # silent), as Final Cut plays it.
     enabled: bool = True
+    # The element it was read from ("asset-clip", "mc-clip", "ref-clip",
+    # ...), "" for a clip built by hand; and whether it carries a <timeMap>
+    # (a retime). A reader of its frames needs both: a multicam angle, a
+    # compound clip's inner clip and a retimed frame are not at start + t.
+    element: str = ""
+    retimed: bool = False
 
     @property
     def end(self) -> Timecode:
@@ -795,6 +801,8 @@ class ConnectedClip:
     volume_db: Optional[float] = None
     # enabled="0": listed, not seen and not heard (see Clip.enabled).
     enabled: bool = True
+    # A <timeMap> child: see Clip.retimed (the element is ``clip_type``).
+    retimed: bool = False
 
     @property
     def duration_seconds(self) -> float:
@@ -823,6 +831,8 @@ class ConnectedClip:
             effects=self.effects,
             volume_db=self.volume_db,
             enabled=self.enabled,
+            element=self.clip_type,
+            retimed=self.retimed,
         )
 
 

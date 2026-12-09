@@ -13,6 +13,11 @@ the install chip is 32 px (no text on the card is under 30 px, which it
 refuses), and the picture has no ruler times (5 px at 390); their height
 went to the lanes.
 
+Since 0.40.0 the card is red and black: the mark is the red clapperboard
+(``logo.svg(glyphs=False)``) and the install chip is set in the mark's red
+(``palette.MARK["red"]``, 5.7:1 on the black ground). The picture keeps its
+cyan: it is the real app's frame.
+
 FROZEN: the card's bytes are pinned by ``tests/test_front_door.py`` (since
 0.31 round 6; thawed once in round 7 for the bench thumbnail and the 390
 fixes); re-running this (or ``build.py --card``) is a deliberate change that
@@ -74,7 +79,7 @@ def html(frame_png: bytes) -> str:
   #name {{ font-size: 52px; line-height: 1; font-weight: 700; letter-spacing: -0.035em; margin: 0; }}
   /* the install chip on the name's row, its right edge on the picture's */
   #install {{ justify-self: end; font: 600 {INSTALL_PX}px/1 ui-monospace, "SF Mono", Menlo, monospace;
-             color: {t("accent")}; border: 1px solid {t("line-strong")}; border-radius: 10px; padding: 10px 16px; }}
+             color: {palette.MARK["red"]}; border: 1px solid {t("line-strong")}; border-radius: 10px; padding: 10px 16px; }}
   #promise {{ grid-column: 1 / span 3; margin: 0; font-size: 44px; line-height: 1.12; font-weight: 600;
              letter-spacing: -0.015em; text-wrap: balance; }}
   #shot {{ width: {COLUMN}px; flex: none; margin-top: 26px;

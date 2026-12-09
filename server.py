@@ -70,7 +70,7 @@ from fcpxml.transcribe import transcribe  # noqa: F401  (patched by tests; see a
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
 
-__version__ = "0.39.0"
+__version__ = "0.40.0"
 
 server = Server("fcp-mcp-server", version=__version__)
 # Set after construction: the keyword arrived partway through 1.x, and both
@@ -176,6 +176,11 @@ def _env_int(name: str, default: int) -> int:
 # the entire filesystem; this stops the walk, and callers report the truncation
 # instead of presenting a partial list as if it were complete.
 MAX_DISCOVERY_FILES = _env_int("FCP_MAX_DISCOVERY_FILES", 10000)
+
+# Maximum names (files and folders) one find_footage walk looks at, media or
+# not: a drive of small files stops here instead of walking for an hour. The
+# walk also stops after footage.WALK_SECONDS and says which stopped it.
+MAX_FOOTAGE_VISITS = _env_int("FCP_MAX_FOOTAGE_VISITS", 200000)
 
 # Maximum markers written by one batch/import operation.
 MAX_BATCH_MARKERS = _env_int("FCP_MAX_BATCH_MARKERS", 10000)
@@ -5109,7 +5114,7 @@ TASK_ACTIONS = frozenset({
     "transcribe_media", "index_build", "find_index", "find_shots",
     "detect_scenes", "scenes_split", "detect_media_silence", "remove_media_silence",
     "detect_beats", "preview_render", "preview_check", "export_role_stems",
-    "gen_fill_gap", "gen_broll", "gen_extend_clip",
+    "gen_fill_gap", "gen_broll", "gen_extend_clip", "look", "find_footage",
 })
 
 

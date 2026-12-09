@@ -74,7 +74,7 @@ async def _call(action, **args):
 
 
 def test_advertised_actions():
-    assert set(tools.EXTRA_GROUPS["find"]["actions"]) == {"find_index", "find_shots", "find_to_timeline"}
+    assert set(tools.EXTRA_GROUPS["find"]["actions"]) == {"find_index", "find_shots", "find_to_timeline", "find_footage"}
 
 
 async def test_find_shots_transcript_tier_names_mode_and_timecodes(project):
