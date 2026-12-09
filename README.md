@@ -18,6 +18,8 @@ claude mcp add fcpxml -e FCP_PROJECTS_DIR=~/Movies -- uvx fcp-mcp-server
 
 Then `File → Export XML…` in Final Cut Pro, and ask Claude to work on the file.
 
+If it saves you an edit, a star on GitHub is how the next editor finds it.
+
 [![A staged close-up of the real ui://fcp/timeline view, drawn large on black, with a caption naming each of Claude's tool calls and its result: the finished cut rewinds and empties, view_timeline draws the imported cut in, then the camera pushes in as the long squat set splits and its pieces slide together (the rests cut), as a marker lands on each lift, and as a B-roll clip marked MOCK is laid in on lane 1 over the long set](docs/assets/hero-watch-claude-cut.gif)](docs/assets/hero-watch-claude-cut.mp4)
 
 Staged close-up of the real app's results · [unedited recording →](docs/assets/hero-unedited-recording.mp4)
