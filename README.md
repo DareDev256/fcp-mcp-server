@@ -899,7 +899,7 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 `push_to_fcp` (zero-click FCPXML import into the running FCP via Apple event) · `list_fcp_libraries` (enumerate open libraries/events/projects)
 
 #### v0.17.0 — Preview — 6 group actions
-`preview_render` · `preview_sheet` · `preview_frame` · `preview_check` · `preview_timeline` · `look` (v0.40.0: one filmstrip per cut, the frames either side read from the source media; every cut, `cuts: [n]`, or the cuts whose join changed against `before`)
+`preview_render` · `preview_sheet` · `preview_frame` · `preview_check` · `preview_timeline` · `look` (v0.40.0: one filmstrip per cut, `ends: <clip>` on the left and `starts: <clip>` on the right, frames read from the source media on the timeline's own frame grid; every cut, `cuts: [n]`, or the cuts whose join changed against `before`, an earlier file; frames of retimed, compound, multicam and synced clips are marked not exact in red)
 
 Since v0.28.0 the proxy is exactly as long as the timeline, and every instant
 of it is the timeline's own picture or a black substitute the report names.
@@ -934,7 +934,7 @@ default and every preview picture is labelled and returned inline (see
 `organize_keywords` (add / remove / replace over a selection by glob name, keyword or role) · `organize_rate` (favorite / rejected / clear) · `organize_roles` · `organize_auto` (proposes keywords from cached captions and transcripts; never transcribes; `apply=true` writes) · `history` (the operation ledger as a table with ages) · `undo` (moves the last N recorded outputs to `<journal>/undone/` — never deletes, refuses on hash mismatch)
 
 #### v0.19.0 — Find — 4 group actions
-`find_shots` (tiered router — transcript, metadata, vision — with the tier and a `why` on every hit; at most 20 live captions per call) · `find_index` (warm transcripts, scenes and opt-in captions for every source, reporting each as done / skipped / unavailable) · `find_to_timeline` (assemble the hits into a `_found` selects reel under the diversity constraint) · `find_footage` (v0.40.0: a drive under /Volumes or a folder in your home folder, its video and photos by shoot day, newest first; read only; refuses private folders such as Library or .ssh)
+`find_shots` (tiered router — transcript, metadata, vision — with the tier and a `why` on every hit; at most 20 live captions per call) · `find_index` (warm transcripts, scenes and opt-in captions for every source, reporting each as done / skipped / unavailable) · `find_to_timeline` (assemble the hits into a `_found` selects reel under the diversity constraint) · `find_footage` (v0.40.0: a drive under /Volumes or a folder in your home folder, its video and photos by shoot day, newest first; read only; refuses private folders such as Library or .ssh; stops at `FCP_MAX_FOOTAGE_VISITS` names or 25 s and says so; files in iCloud are listed, not probed)
 
 </details>
 
@@ -947,6 +947,7 @@ default and every preview picture is labelled and returned inline (see
 | `FCP_PROJECTS_DIR` | No | `~/Movies` | Root directory for FCPXML discovery via `list_projects`. Confines **listing only** — it does not restrict which files you can open |
 | `FCP_PROJECTS_DIRS` | No | unset | Sandbox roots, separated like `PATH` (`:` on macOS/Linux) — e.g. `~/Movies:/Volumes/Scratch/Projects`. This is the **only** variable that confines reads, and it is fully opt-in. Symlinked library media (Final Cut's default "leave files in place" import) stays readable |
 | `FCP_MAX_DISCOVERY_FILES` | No | `10000` | Cap on files collected by one `list_projects` directory walk. The walk stops at the cap and the result says it is incomplete |
+| `FCP_MAX_FOOTAGE_VISITS` | No | `200000` | Cap on names (files and folders, media or not) one `find_footage` walk looks at. The walk also stops at `FCP_MAX_DISCOVERY_FILES` files found or after 25 s, and the result says which and that it is incomplete |
 | `FCP_MAX_BATCH_MARKERS` | No | `10000` | Cap on markers written by one batch or import operation. Excess markers are reported as dropped, never silently skipped |
 | `FCP_MAX_TRANSCRIPT_CHARS` | No | `1048576` | Cap on inline transcript text passed to `import_transcript_markers` |
 | `FCPXML_DTD_DIR` | No | FCP app bundle | Directory of Apple `FCPXMLv*_*.dtd` files for DTD validation (auto-detected from the installed Final Cut Pro) |

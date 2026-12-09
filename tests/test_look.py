@@ -53,17 +53,19 @@ def media(tmp_path_factory):
     return d
 
 
-def _project(tmp_path, media, name, spine, duration="144/24s"):
-    """A 24 fps sequence over the three files (A red, B two-tone, C white)."""
+def _project(tmp_path, media, name, spine, duration="144/24s", resources="", rate=24):
+    """A sequence at ``rate`` fps (24 or 30) over the three files (A red, B
+    two-tone, C white); ``resources`` adds <media> (compound, multicam)."""
     m = str(media)
     text = f'''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
 <fcpxml version="1.13">
     <resources>
-        <format id="r1" name="FFVideoFormat1080p24" frameDuration="100/2400s" width="1920" height="1080"/>
+        <format id="r1" name="FFVideoFormat1080p{rate}" frameDuration="100/{rate}00s" width="1920" height="1080"/>
         <asset id="a1" name="Red" start="0s" duration="6s" hasVideo="1" format="r1"><media-rep kind="original-media" src="file://{m}/red.mp4"/></asset>
         <asset id="a2" name="Two" start="0s" duration="6s" hasVideo="1" format="r1"><media-rep kind="original-media" src="file://{m}/two.mp4"/></asset>
         <asset id="a3" name="White" start="0s" duration="6s" hasVideo="1" format="r1"><media-rep kind="original-media" src="file://{m}/white.mp4"/></asset>
+{resources}
     </resources>
     <library><event name="E"><project name="{name}">
         <sequence format="r1" duration="{duration}" tcStart="0s" tcFormat="NDF"><spine>
@@ -258,6 +260,144 @@ def test_a_flash_is_said_in_red(tmp_path, media):
     assert any("flash" in t and "3f" in t for t in red), red
 
 
+@needs_ffmpeg
+def test_the_sides_are_headed_by_the_clip_that_ends_and_the_clip_that_starts(tmp_path, media):
+    """"before: A" / "after: B" read as before and after the EDIT (James,
+    2026-12-09); the heads say which clip ends at the cut and which starts."""
+    _tl, graph = _graph(_project(tmp_path, media, "three", THREE))
+    out = proofs.cut_strip(graph, proofs.cut_points(graph)[0], str(tmp_path / "strip.png"), fps=24, total=2,
+                           project="three")
+    ink = _texts_in(out["raster"], proofs.INK)
+    assert "ends: A" in ink and "starts: B" in ink, ink
+    assert not [r.text for r in out["raster"].runs if r.text.startswith(("before:", "after:"))]
+
+
+# ---- frames that are not exact: retimed, compound, multicam ------------------------------------
+
+RETIMED = THREE.replace(
+    '<asset-clip ref="a2" offset="48/24s" name="B" start="48/24s" duration="48/24s" format="r1"/>',
+    '<asset-clip ref="a2" offset="48/24s" name="B" start="48/24s" duration="48/24s" format="r1">'
+    '<timeMap><timept time="48/24s" value="48/24s" interp="smooth2"/>'
+    '<timept time="96/24s" value="72/24s" interp="smooth2"/></timeMap></asset-clip>')  # 50 %
+COMPOUND_MEDIA = '''
+        <media id="m1" name="Compound"><sequence format="r1" duration="96/24s" tcStart="0s"><spine>
+            <asset-clip ref="a2" offset="0s" name="In1" start="0s" duration="48/24s" format="r1"/>
+            <asset-clip ref="a3" offset="48/24s" name="In2" start="0s" duration="48/24s" format="r1"/>
+        </spine></sequence></media>'''
+COMPOUND = '''
+            <asset-clip ref="a1" offset="0s" name="A" start="0s" duration="48/24s" format="r1"/>
+            <ref-clip ref="m1" offset="48/24s" name="Compound" start="0s" duration="96/24s"/>
+'''
+MULTICAM_MEDIA = '''
+        <media id="m2" name="Multi"><multicam format="r1" tcStart="0s">
+            <mc-angle name="Cam1" angleID="c1">
+                <asset-clip ref="a2" offset="24/24s" name="Two" start="0s" duration="96/24s" format="r1"/>
+            </mc-angle>
+        </multicam></media>'''
+MULTICAM = '''
+            <asset-clip ref="a1" offset="0s" name="A" start="0s" duration="48/24s" format="r1"/>
+            <mc-clip ref="m2" offset="48/24s" name="Multi" start="48/24s" duration="48/24s">
+                <mc-source angleID="c1" srcEnable="all"/>
+            </mc-clip>
+'''
+NOT_EXACT = [
+    ("retimed", RETIMED, "", "144/24s", "B", "retimed: frame not exact"),
+    ("compound", COMPOUND, COMPOUND_MEDIA, "144/24s", "Compound", "compound clip: inner frame not read"),
+    ("multicam", MULTICAM, MULTICAM_MEDIA, "96/24s", "Multi", "multicam: angle frame not exact"),
+]
+
+
+@pytest.mark.parametrize("name,spine,resources,duration,clip,note", NOT_EXACT, ids=[n[0] for n in NOT_EXACT])
+def test_a_frame_that_is_not_exact_is_marked_so_in_the_graph(tmp_path, media, name, spine, resources, duration,
+                                                             clip, note):
+    _tl, graph = _graph(_project(tmp_path, media, name, spine, duration, resources))
+    seg = next(s for s in graph.segments if s.label == clip)
+    assert seg.approximate == note
+    assert next(s for s in graph.segments if s.label == "A").approximate == ""
+    cut = proofs.cut_points(graph)[0]
+    # such a join cannot be compared, so it always counts as changed
+    assert proofs.join_key(cut, graph) is None
+    assert cut.number in [c.number for c in proofs.changed_cuts(graph, graph)]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name,spine,resources,duration,clip,note", NOT_EXACT, ids=[n[0] for n in NOT_EXACT])
+def test_a_frame_that_is_not_exact_says_so_in_red_and_has_no_source_time(tmp_path, media, name, spine, resources,
+                                                                         duration, clip, note):
+    _tl, graph = _graph(_project(tmp_path, media, name, spine, duration, resources))
+    cut = proofs.cut_points(graph)[0]
+    out = proofs.cut_strip(graph, cut, str(tmp_path / "strip.png"), fps=24, total=1, project=name)
+    red = _texts_in(out["raster"], proofs.DANGER)
+    assert any(note in t for t in red), red
+    starts = [f for f in out["frames"] if f["side"] == "after"]
+    ends = [f for f in out["frames"] if f["side"] == "before"]
+    assert starts and not [t for f in starts for t in f["labels"] if t.startswith("src ")]
+    assert all(any(t.startswith("src ") for t in f["labels"]) for f in ends)  # A is exact
+    assert "read from the source media" not in " ".join(r.text for r in out["raster"].runs)
+    assert out["problems"] == []
+
+
+@needs_ffmpeg
+def test_look_says_which_frames_are_not_exact(tmp_path, media):
+    path = _project(tmp_path, media, "retimed", RETIMED)
+    text = _call({"filepath": path, "cuts": [1]})[0].text
+    assert "every frame read from the source media" not in text
+    assert "NOT EXACT" in text and "retimed: frame not exact (B)" in text
+    assert "starts: B (retimed: frame not exact)" in text
+    assert "ends: A (src 00:00:01:23)" in text
+
+
+# ---- a timeline that is not 24 fps ---------------------------------------------------------
+
+# 30 fps: A 2s (60 frames, red), B 2s from 2s into two.mp4 (blue), C 2s (white).
+THIRTY = '''
+            <asset-clip ref="a1" offset="0s" name="A" start="0s" duration="60/30s" format="r1"/>
+            <asset-clip ref="a2" offset="60/30s" name="B" start="60/30s" duration="60/30s" format="r1"/>
+            <asset-clip ref="a3" offset="120/30s" name="C" start="0s" duration="60/30s" format="r1"/>
+'''
+
+
+def test_on_a_30_fps_timeline_the_frames_are_timeline_frames(tmp_path, media):
+    """6 frames apart means 6 timeline frames, and the last frame before the
+    cut is the timeline's own last frame (1:29), not a 24 fps grid frame."""
+    _tl, graph = _graph(_project(tmp_path, media, "thirty", THIRTY, "180/30s", rate=30))
+    cut = proofs.cut_points(graph)[0]
+    assert proofs.cut_time(graph, cut) == Fraction(2)
+    frames = proofs.strip_frames(graph, cut, per_side=3, step=6, fps=30)
+    assert [f["frame"] for f in frames] == [47, 53, 59, 60, 66, 72]
+    assert [f["file_t"] for f in frames[:3]] == [Fraction(47, 30), Fraction(53, 30), Fraction(59, 30)]
+    assert [f["file_t"] for f in frames[3:]] == [Fraction(2), Fraction(2) + Fraction(6, 30), Fraction(2) + Fraction(12, 30)]
+
+
+@needs_ffmpeg
+def test_on_a_30_fps_timeline_the_strip_labels_timeline_frames(tmp_path, media):
+    _tl, graph = _graph(_project(tmp_path, media, "thirty", THIRTY, "180/30s", rate=30))
+    cut = proofs.cut_points(graph)[0]
+    out = proofs.cut_strip(graph, cut, str(tmp_path / "strip.png"), fps=30, total=2, project="thirty")
+    cyan = _texts_in(out["raster"], proofs.ACCENT)
+    for tc in ("00:00:01:17", "00:00:01:23", "00:00:01:29", "00:00:02:00", "00:00:02:06", "00:00:02:12"):
+        assert f"rec {tc}" in cyan, (tc, cyan)
+    seen = [next(c for c in ("red", "green", "blue", "white")
+                 if _is(_rgb_at(out["raster"], f["x"] + f["w"] // 2, f["y"] + f["h"] // 2), c)) for f in out["frames"]]
+    assert seen == ["red"] * 3 + ["blue"] * 3
+
+
+@needs_ffmpeg
+def test_on_a_30_fps_timeline_a_flash_is_counted_in_timeline_frames(tmp_path, media):
+    """B on for 4 timeline frames (0.133 s): 3 frames on the 24 fps grid,
+    4 as the editor counts them."""
+    flash = '''
+            <asset-clip ref="a1" offset="0s" name="A" start="0s" duration="60/30s" format="r1"/>
+            <asset-clip ref="a2" offset="60/30s" name="B" start="60/30s" duration="4/30s" format="r1"/>
+            <asset-clip ref="a3" offset="64/30s" name="C" start="0s" duration="60/30s" format="r1"/>
+'''
+    _tl, graph = _graph(_project(tmp_path, media, "flash30", flash, "124/30s", rate=30))
+    cut = proofs.cut_points(graph)[0]
+    out = proofs.cut_strip(graph, cut, str(tmp_path / "strip.png"), fps=30, total=2, project="flash30")
+    red = _texts_in(out["raster"], proofs.DANGER)
+    assert any("flash" in t and "4f" in t for t in red), red
+
+
 # ---- the tool ------------------------------------------------------------------------------
 
 def test_look_is_a_preview_action():
@@ -288,7 +428,8 @@ def test_look_at_a_named_cut(tmp_path, media):
     path = _project(tmp_path, media, "three", THREE)
     result = _call({"filepath": path, "cuts": [2]})
     assert len([b for b in result if getattr(b, "type", "") == "image"]) == 1
-    assert "#2 rec 00:00:04:00 B -> C" in result[0].text
+    # B plays two.mp4 from 2s for 2s: it ends on src 3:23; C starts at 0
+    assert "#2 rec 00:00:04:00 ends: B (src 00:00:03:23) · starts: C (src 00:00:00:00)" in result[0].text
 
 
 def test_look_refuses_a_cut_that_is_not_there(tmp_path, media):
@@ -304,7 +445,7 @@ def test_look_against_an_earlier_version_looks_at_the_changed_cut_only(tmp_path,
     result = _call({"filepath": now, "before": earlier})
     text = result[0].text
     assert len([b for b in result if getattr(b, "type", "") == "image"]) == 1
-    assert "#2 rec 00:00:04:00 B -> C" in text and "#1 " not in text
+    assert "#2 rec 00:00:04:00 ends: B" in text and "starts: C (src 00:00:01:00)" in text and "#1 " not in text
     assert "changed against" in text
 
 

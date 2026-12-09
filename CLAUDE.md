@@ -85,13 +85,19 @@ fcpxml/find.py      — PURE ranking over transcript words and metadata ranges;
 fcpxml/footage.py   — (0.40) find_footage's walk, ported from work-timeline's
                       drive.py: READ ONLY (no cache, sidecar or index row; the
                       only process is ffprobe for a listed video's length).
-                      refusal() judges the REAL path: under /Volumes or the home
-                      folder ($HOME, which is how tests point it at a temp dir),
-                      and no part of it on DENY_LOW, compared case-blind. The
-                      walk skips DENY names, hidden dirs, bundles, PROXY_DIRS
-                      and symlinks; under MIN_BYTES is a thumbnail. Day = the
-                      file's mtime. tools/footage.py adds the server's listing
-                      sandbox and MAX_DISCOVERY_FILES on top.
+                      admit() resolves the path ONCE and returns the string the
+                      walk uses: under /Volumes or the home folder ($HOME, which
+                      is how tests point it at a temp dir), no part of it on
+                      DENY_FOLDED, nothing below home/volume hidden or a bundle.
+                      Names compare through _fold (NFKC + casefold: APFS takes
+                      ".ſsh" for ".ssh"; .lower() does not). The walk skips
+                      DENY names, hidden dirs, bundles, PROXY_DIRS and symlinks;
+                      under MIN_BYTES is a thumbnail. Day = the file's mtime.
+                      Bounded: cap files found, visit_cap names, WALK_SECONDS;
+                      the reason is the "truncated" string. tools/footage.py
+                      adds the listing sandbox, MAX_DISCOVERY_FILES and
+                      MAX_FOOTAGE_VISITS (FCP_MAX_FOOTAGE_VISITS), PROBE_SECONDS
+                      for all ffprobes, and never probes a DATALESS (iCloud) file.
 fcpxml/vlm.py       — Offline MLX captions ([find] extra, Apple Silicon only).
                       Captions a frame downscaled to CAPTION_SHORT_SIDE=1080 (short
                       edge, aspect kept): Qwen-VL tokenizes by pixel area, so 4K
@@ -198,11 +204,17 @@ fcpxml/proofs.py    — (0.32) Every labelled picture: contact_sheet (every VIDE
                       chips sit inside 5% action safe (action_safe()). The
                       sheet draws ONE red badge per FAIL (the card that
                       flashes). scene_strip, the burn-in, cut_strip (0.40,
-                      `look`: one picture per cut, frames each side read from
-                      the SOURCE media at the file time played; cut_points are
-                      picture_runs boundaries; changed_cuts compares join_key,
-                      the files and file times either side, so a ripple moves a
-                      cut without changing it),
+                      `look`: one picture per cut, "ends: <clip>" left and
+                      "starts: <clip>" right, frames read from the SOURCE media
+                      at the file time played, picked on the TIMELINE's frame
+                      grid from cut_time (the exact edge, not the 24 fps
+                      output frame); cut_points are picture_runs boundaries;
+                      changed_cuts compares join_key, the files and file times
+                      either side, so a ripple moves a cut without changing it.
+                      Segment.approximate (retimed, ref-clip, mc-clip,
+                      sync-clip; set in filtergraph._segment_from) means the
+                      frame is NOT exact: no src label, a red note, join_key
+                      None so the join always counts as changed),
                       text_timeline (EDL rows), and picture_runs/layers_at: what
                       fills the frame, top layer first. validate_timeline's flash
                       check reads picture_runs, not clip lengths alone, and its

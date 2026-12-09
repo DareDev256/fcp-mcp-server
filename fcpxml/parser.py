@@ -458,6 +458,8 @@ class FCPXMLParser:
             effects=effects,
             volume_db=self._volume_of(elem),
             enabled=elem.get('enabled', '1') != '0',
+            element=elem.tag,
+            retimed=elem.find('timeMap') is not None,
         )
 
         clip.markers.extend(self._collect_markers(elem, offset, source_start.frames))
@@ -776,6 +778,7 @@ class FCPXMLParser:
             media=self._media_ref_for(elem), conform=conform,
             transform=transform, effects=effects, volume_db=self._volume_of(elem),
             enabled=elem.get('enabled', '1') != '0',
+            retimed=elem.find('timeMap') is not None,
         )
 
         connected.markers.extend(

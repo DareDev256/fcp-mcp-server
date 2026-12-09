@@ -177,6 +177,11 @@ def _env_int(name: str, default: int) -> int:
 # instead of presenting a partial list as if it were complete.
 MAX_DISCOVERY_FILES = _env_int("FCP_MAX_DISCOVERY_FILES", 10000)
 
+# Maximum names (files and folders) one find_footage walk looks at, media or
+# not: a drive of small files stops here instead of walking for an hour. The
+# walk also stops after footage.WALK_SECONDS and says which stopped it.
+MAX_FOOTAGE_VISITS = _env_int("FCP_MAX_FOOTAGE_VISITS", 200000)
+
 # Maximum markers written by one batch/import operation.
 MAX_BATCH_MARKERS = _env_int("FCP_MAX_BATCH_MARKERS", 10000)
 

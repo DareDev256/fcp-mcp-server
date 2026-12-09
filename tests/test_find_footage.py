@@ -65,6 +65,9 @@ def drive(tmp_path, monkeypatch, clip):
         (shoot / d).mkdir(parents=True)
     for d in ("Library", ".ssh", ".secrets"):
         (home / d).mkdir(parents=True)
+    # A long s: APFS takes ".ſsh" for ".ssh" (the same folder); elsewhere a folder of its own.
+    for d in (home / ".ſsh", shoot / "Keychainſ"):
+        d.mkdir(exist_ok=True)
     elsewhere = tmp_path / "elsewhere"  # outside home: reachable only through a link
     elsewhere.mkdir()
     shutil.copy(clip, shoot / "A001.mp4")
@@ -156,7 +159,67 @@ def test_limit_says_what_it_left_out(drive):
 
 def test_the_walk_cap_is_reported(drive, monkeypatch):
     monkeypatch.setattr(server, "MAX_DISCOVERY_FILES", 2)
-    assert "TRUNCATED" in _call({"directory": str(drive / "Shoot")})
+    text = _call({"directory": str(drive / "Shoot")})
+    assert "TRUNCATED: the walk stopped at 2 files found" in text
+    assert "newest among the files it reached" in text
+
+
+def test_a_folder_of_many_small_files_stops_at_the_visit_cap(drive, monkeypatch):
+    """Names that are not media still cost a look: the walk stops at the
+    visit cap and says so, instead of walking a drive of small files for an hour."""
+    junk = drive / "Junk"
+    junk.mkdir()
+    for i in range(50):
+        (junk / f"note{i:02d}.txt").write_bytes(b"x")
+    monkeypatch.setattr(server, "MAX_FOOTAGE_VISITS", 10)
+    text = _call({"directory": str(junk)})
+    assert "stopped after 10 names looked at" in text
+
+
+def test_the_walk_stops_at_its_deadline(drive, monkeypatch):
+    monkeypatch.setattr(footage, "WALK_SECONDS", 0)
+    text = _call({"directory": str(drive / "Shoot")})
+    assert "stopped after 0s" in text
+
+
+def test_the_probes_stop_at_their_budget(drive, monkeypatch):
+    """A slow drive: after PROBE_SECONDS of probing every length left is ?
+    and the reply says durations stopped; the walk is not held up by it."""
+    import time as _time
+
+    def slow(path):
+        _time.sleep(0.2)
+        return footage.Fraction(2)
+
+    monkeypatch.setattr(footage, "probe_duration", slow)
+    monkeypatch.setattr(footage, "PROBE_SECONDS", 0.1)
+    real = shutil.which
+    monkeypatch.setattr(footage.shutil, "which", lambda name: "/usr/bin/ffprobe" if name == "ffprobe" else real(name))
+    text = _call({"directory": str(drive / "Shoot")})
+    newest = next(line for line in text.splitlines() if line.endswith("B001.MOV"))
+    oldest = next(line for line in text.splitlines() if line.endswith("A001.mp4"))
+    assert "2.0s" in newest and " ? " in oldest
+    assert "Durations stopped after 0.1s" in text
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="st_flags is a BSD/macOS stat field")
+def test_a_file_in_icloud_is_listed_and_never_probed(drive, monkeypatch):
+    """A dataless file (iCloud holds it, not the disk) would be downloaded by
+    a probe: it is listed "in iCloud" and ffprobe never opens it. The test
+    marks its own file with UF_NODUMP and points DATALESS at that flag."""
+    import stat as _stat
+
+    target = drive / "Shoot" / "A001.mp4"
+    os.chflags(target, _stat.UF_NODUMP)
+    monkeypatch.setattr(footage, "DATALESS", _stat.UF_NODUMP)
+    real_probe = footage.probe_duration
+    monkeypatch.setattr(footage, "probe_duration",
+                        lambda path: pytest.fail("probed a file in iCloud") if path.endswith("A001.mp4")
+                        else real_probe(path))
+    text = _call({"directory": str(drive / "Shoot")})
+    line = next(line for line in text.splitlines() if line.endswith("A001.mp4"))
+    assert "in iCloud" in line
+    assert "not on this disk, so not probed" in text
 
 
 def test_without_ffprobe_the_durations_are_unknown_and_said(drive, monkeypatch):
@@ -169,17 +232,36 @@ def test_without_ffprobe_the_durations_are_unknown_and_said(drive, monkeypatch):
 
 # ---- the refusals --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("where", [".ssh", ".secrets", "Library", "Shoot/library", "Shoot/Keychains"])
+@pytest.mark.parametrize("where", [".ssh", ".secrets", "Library", "Shoot/library", "Shoot/Keychains",
+                                   ".ſsh", "Shoot/Keychainſ"])
 def test_a_private_folder_is_refused(drive, where):
+    """".ſsh" (U+017F, a long s) is the folder .ssh on the Mac's disk: the
+    DENY list is compared the way the disk compares names, not with lower()."""
     text = _call({"directory": str(drive / where)})
     assert text.startswith("Refused"), text
-    assert "private" in text
+    assert "is a private folder" in text, text  # not just "private": the temp folder is under /private/var
     assert "G001" not in text and "F001" not in text and "S001" not in text
 
 
 def test_a_private_folder_is_refused_whatever_its_case(drive):
-    assert footage.refusal(str(drive / "Shoot" / "library")) is not None
-    assert footage.refusal(str(drive / "Library")) is not None
+    assert footage.admit(str(drive / "Shoot" / "library"))[1] is not None
+    assert footage.admit(str(drive / "Library"))[1] is not None
+    assert footage.admit(str(drive / ".ſsh"))[1] is not None
+
+
+@pytest.mark.parametrize("where,what", [("Shoot/Edit.fcpbundle/Original Media", "a bundle"),
+                                        ("Shoot/.hidden", "a hidden folder")])
+def test_a_folder_inside_a_bundle_or_a_hidden_folder_is_refused(drive, where, what):
+    """The walk never enters these, so asking for one by name is refused too."""
+    text = _call({"directory": str(drive / where)})
+    assert text.startswith("Refused") and what in text, text
+    assert "C001" not in text and "D001" not in text
+
+
+def test_the_path_is_resolved_once_and_that_string_is_walked(drive):
+    real, why = footage.admit(str(drive / "Shoot" / ".." / "Shoot"))
+    assert why is None and real == os.path.realpath(drive / "Shoot")
+    assert {Path(i.path).name for i in footage.scan(real)["items"]} == {"A001.mp4", "B001.MOV", "IMG_0001.HEIC"}
 
 
 def test_outside_home_and_volumes_is_refused(drive, tmp_path):
@@ -212,10 +294,10 @@ def test_the_deny_list_is_what_keeps_private_media_out(drive, monkeypatch):
     """Mutation check: with the DENY list emptied, the same walk lists the
     media in Library and library, and the private folder is no longer
     refused. The refusal and skip tests above go red on exactly this."""
-    monkeypatch.setattr(footage, "DENY_LOW", frozenset())
+    monkeypatch.setattr(footage, "DENY_FOLDED", frozenset())
     text = _call({"directory": str(drive)})
     assert "F001.mp4" in text and "E001.mp4" in text
-    assert footage.refusal(str(drive / "Library")) is None
+    assert footage.admit(str(drive / "Library"))[1] is None
 
 
 # ---- read only -----------------------------------------------------------------------------

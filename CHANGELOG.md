@@ -8,27 +8,45 @@ Minor release: two new operations, nothing existing changes its output. 111 oper
 
 ### Added
 - **`preview.look`**: the agent looks at its own cuts before it says done. One filmstrip per cut, returned as an
-  image block plus its path: the frames before the cut and after it (`frames`, 1 to 3 a side, `step` frames
-  apart), each read from the SOURCE MEDIA at the file time the edit plays there, with its record time and source
-  time under it, the cut line between the two sides, the clip names, a transition that plays over the cut, and a
-  flash said in red. A cut is a change of the picture as seen (connected clips included). Which cuts: every cut;
-  the ones named in `cuts`; or, with `before` (an earlier version of the timeline), the ones whose join changed. A
+  image block plus its path: on the left the frames of the clip that ends at the cut (headed `ends: <clip>`), on
+  the right the frames of the clip that starts there (`starts: <clip>`), `frames` 1 to 3 a side and `step` frames
+  apart, on the timeline's own frame grid (the last frame before a cut at 6:00 on a 30 fps timeline is 5:29). Each
+  frame is read from the SOURCE MEDIA at the file time the edit plays there, with its record time and source time
+  under it; the strip also shows the cut line, a transition that plays over the cut, and a flash said in red and
+  counted in timeline frames. A cut is a change of the picture as seen (connected clips included). Which cuts: every
+  cut; the ones named in `cuts`; or, with `before` (an earlier file of the timeline), the ones whose join changed. A
   join is the file and file time the picture leaves and the file and file time it comes in at, so a ripple
   upstream moves a cut without changing it. Four cuts a call, one inline picture each; the rest are named for the
   next call (`cuts=[...]`). `before` goes through the same path validator as `filepath`; the pictures land in the
   private preview cache. It looks once: repairing and looking again, three passes at most, is the caller's loop.
+  **Frames that are not exact are said to be.** A retimed clip (a `<timeMap>`), a compound clip (`ref-clip`), a
+  multicam clip (`mc-clip`) or a synced clip (`sync-clip`) is not read at the frame Final Cut shows, so such a
+  frame gets no source time, a red note names why ("retimed: frame not exact", "compound clip: inner frame not
+  read", "multicam: angle frame not exact"), the reply repeats it in place of the source time and drops "every
+  frame read from the source media", and its join always counts as changed. The parser now records each clip's
+  element and whether it carries a `<timeMap>`.
 - **`find.find_footage`**: what is on a drive, by shoot day, newest first. A read-only walk of a folder or drive
   for video and photos with each file's kind, length (ffprobe), size, time and path; filters `kind`, `date` or
   `since`/`until` (YYYY-MM-DD), `name`, and `limit` (200, at most 2000; what it leaves out is counted). Ported from
   work-timeline's drive view with its safety rules: only a drive under /Volumes or a folder in the home folder,
-  judged on the real path; never a private folder (`Library`, `Keychains`, `.ssh`, `.secrets`, `.aws`, `.gnupg`,
-  `.config` and others, compared case-blind) asked for or reached by the walk; bundles, proxy folders, hidden
-  folders and symlinks are not entered; a file under 30 KB is a thumbnail. Nothing is written to the folder. The
-  server's listing sandbox (`FCP_PROJECTS_DIR(S)`) and discovery cap apply on top. stdlib and ffprobe only.
+  judged on the real path, resolved once and walked as resolved; never a private folder (`Library`, `Keychains`,
+  `.ssh`, `.secrets`, `.aws`, `.gnupg`, `.config` and others) asked for or reached by the walk, the names compared
+  the way the Mac's disk compares them (case folded and Unicode-normalised, so `.ſsh` with a long s is `.ssh`);
+  bundles, proxy folders, hidden folders and symlinks are not entered, and a folder asked for inside a bundle or a
+  hidden folder is refused; a file under 30 KB is a thumbnail. Bounded: the walk stops at the discovery cap
+  (`FCP_MAX_DISCOVERY_FILES`), at `FCP_MAX_FOOTAGE_VISITS` names looked at (new, default 200,000) or after 25 s,
+  and says which, and that "newest first" is then newest among the files it reached; ffprobe gets 20 s for the
+  whole listing, after which a length is `?` and the reply says so; a file iCloud holds but this disk does not is
+  listed `in iCloud` and never probed (reading it would download it). Nothing is written to the folder. The
+  server's listing sandbox (`FCP_PROJECTS_DIR(S)`) applies on top. stdlib and ffprobe only.
 
 ### Changed
-- The `preview` and `find` group descriptions were shortened to make room for the two actions inside the schema
-  budget (30,710 of 30,714 characters, the budget not raised); no operation's behaviour changed.
+- The `preview` and `find` group descriptions were reworded to make room for the two actions inside the schema
+  budget (30,704 of 30,714 characters, the budget not raised); no operation's behaviour changed.
+
+### Known issues
+- `preview_sheet` labels a timeline that is not 24 fps on the proxy's 24 fps grid: on a 30 fps timeline a 6 s
+  clip reads `144f` and the cut at 6:00 reads `rec 00:00:04:24`. `look` is not affected. Not fixed in this release.
 
 ## [0.39.0] - 2026-12-07
 

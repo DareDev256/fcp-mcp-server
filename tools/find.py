@@ -391,13 +391,12 @@ ACTIONS = {
 }
 
 DESCRIPTION = (
-    "Shot search. find_shots (filepath, query, limit=10, visual=false, "
-    "clip_name?) ranks moments by what was said, what was logged (names, "
-    "keywords, notes, markers, audio events) and, with a local vision model, "
-    "the frames; line one names the tiers used and why one could not. "
+    "Natural-language shot search. find_shots (filepath, query, limit=10, "
+    "visual=false, clip_name?) ranks moments by what was said, what was logged "
+    "(names, keywords, notes, markers, audio events) and, with a local vision "
+    "model, the frames; line one names the tiers used and why one could not. "
     "find_index (captions=true, backend) warms scenes and captions, lists clips "
-    "with no transcript (never transcribes). find_to_timeline "
-    "(min_source_separation=1, output_path?) builds a _found reel. "
-    "find_footage (directory, kind, date|since|until, name) lists a drive's "
+    "with no transcript (never transcribes). find_to_timeline builds a _found "
+    "reel. find_footage (directory, kind, date|since|until, name) lists a drive's "
     "media by day shot, read only."
 )

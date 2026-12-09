@@ -8,8 +8,11 @@ preview_check is the important one — it reads the SOURCE MEDIA, so a fix is
 confirmed from an image rather than from re-parsing our own output.
 
 look (0.40) is the agent checking its own cuts before it says done: one
-filmstrip per cut, read from the source media like preview_check, for every
-cut, the ones named, or the ones whose join changed against ``before``. It
+filmstrip per cut, the clip that ends there and the clip that starts there,
+read from the source media like preview_check, for every cut, the ones
+named, or the ones whose join changed against ``before`` (an earlier file of
+the timeline). A frame of a retimed, compound, multicam or synced clip is
+not exact and is marked so in red, never labelled with a source time. It
 looks once; repairing and looking again (three passes at most) is the
 caller's loop, not the tool's.
 """
@@ -431,8 +434,7 @@ async def handle_look(args: dict):
             rates[source] = (facts or {}).get("fps") or 24
         return rates[source]
 
-    lines = [f"look: {plural(len(looked), 'cut')} of {len(cuts)} in {name} ({' and '.join(why)}); "
-             f"every frame read from the source media, {per_side} a side, {proofs.length_label(step)} apart."]
+    lines, not_exact = [], []
     pictures, paths = [], []
     for cut in looked:
         target = str(render.cache_dir() / f"look_{tag}_{cut.number:02d}.png")
@@ -441,23 +443,33 @@ async def handle_look(args: dict):
                                    sha=tag, per_side=per_side, step=step, source_fps=rate_of)
         except ValueError as exc:
             return text_result(str(exc))
-        rec = proofs.timecode(Fraction(cut.frame, filtergraph.FPS), fps)
-        row = f"#{cut.number} rec {rec} {proofs.picture_name(cut.before)} -> {proofs.picture_name(cut.after)}"
+        rec = proofs.timecode(proofs.cut_time(graph, cut), fps)
+        # each side: the clip that ends or starts at the cut, and where in its
+        # file the join is (the last frame it ends on, the first it starts on)
+        frames = out.get("frames", [])
+        ends = [f for f in frames if f["side"] == "before"][-1:]
+        starts = [f for f in frames if f["side"] == "after"][:1]
+        row = f"#{cut.number} rec {rec}"
+        for label, layers, picked in (("ends", cut.before, ends), ("starts", cut.after, starts)):
+            row += f"{' ·' if label == 'starts' else ''} {label}: {proofs.picture_name(layers)}"
+            src = [t for t in (picked[0]["labels"] if picked else []) if t.startswith("src ")]
+            if picked and picked[0].get("approximate"):
+                row += f" ({picked[0]['approximate']})"
+            elif src:
+                row += f" ({src[0]})"
+        not_exact += [n for n in out.get("approximate", []) if n not in not_exact]
         if not out.get("path"):
             lines.append(row + " · no picture: ffmpeg is not on PATH")
             continue
-        # the join in source time: the last frame before the cut, the first after it
-        last_before = [f for f in out["frames"] if f["side"] == "before"][-1:]
-        first_after = [f for f in out["frames"] if f["side"] == "after"][:1]
-        for label, picked in (("last", last_before), ("first", first_after)):
-            src = [t for t in (picked[0]["labels"] if picked else []) if t.startswith("src ")]
-            if src:
-                row += f" · {label} {src[0]}"
         if out["problems"]:
             row += " · legibility: " + "; ".join(out["problems"])
         lines.append(f"{row} · {out['path']}")
         pictures.append(proofs.fit_for_model(out["raster"]))
         paths.append(out["path"])
+    read = (f"frames read from the source media, {per_side} a side, {proofs.length_label(step)} apart; "
+            f"NOT EXACT, marked red: {'; '.join(not_exact)}." if not_exact else
+            f"every frame read from the source media, {per_side} a side, {proofs.length_label(step)} apart.")
+    lines.insert(0, f"look: {plural(len(looked), 'cut')} of {len(cuts)} in {name} ({' and '.join(why)}); {read}")
     if rest:
         lines.append(f"{plural(len(rest), 'more cut')} not looked at: next call cuts="
                      f"{json.dumps([c.number for c in rest])}")
@@ -478,6 +490,6 @@ DESCRIPTION = (
     "See the edit without Final Cut Pro, pictures inline: a 720p proxy "
     "(burn_in), a labelled sheet of every clip (layout: phone), a frame "
     "(burn), a filmstrip+waveform check of the SOURCE MEDIA (cut; filepath: "
-    "what the edit removed), or look (cuts, before): each cut's source frames "
-    "before you say done."
+    "what the edit removed), or look (cuts, before: an earlier file): each "
+    "cut's source frames before you say done."
 )

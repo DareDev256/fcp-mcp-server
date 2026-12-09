@@ -106,6 +106,11 @@ class Segment:
     has_audio: bool = False
     volume_db: Optional[float] = None
     enabled: bool = True  # enabled="0": not seen, not heard, still listed
+    # Why a frame read at file_time() is NOT the frame Final Cut shows, ""
+    # when it is: a retime (<timeMap>) is not linear in general, a compound
+    # clip plays inner clips this reads as its first one, and a multicam or
+    # synced clip's start is on the multicam's clock, not the angle file's.
+    approximate: str = ""
 
     @property
     def duration(self) -> Fraction:
@@ -229,6 +234,24 @@ def _resolve(media_path: str) -> tuple[str, bool]:
     return path, not Path(path).is_file()
 
 
+# What a frame read from these elements is, as a note: its frame is not the
+# one Final Cut shows, so it is never labelled exact.
+APPROXIMATE = {
+    "ref-clip": "compound clip: inner frame not read",
+    "mc-clip": "multicam: angle frame not exact",
+    "sync-clip": "synced clip: inner frame not read",
+}
+RETIMED = "retimed: frame not exact"
+
+
+def approximate_reason(item: Any) -> str:
+    """Why this clip's frames cannot be read exactly, "" when they can."""
+    element = getattr(item, "element", "") or getattr(item, "clip_type", "") or ""
+    if element in APPROXIMATE:
+        return APPROXIMATE[element]
+    return RETIMED if getattr(item, "retimed", False) else ""
+
+
 def _segment_from(item: Any, lane: int, probes: Optional[Mapping[str, SourceInfo]]) -> Segment:
     """Build a Segment from a Clip or a ConnectedClip.
 
@@ -286,6 +309,7 @@ def _segment_from(item: Any, lane: int, probes: Optional[Mapping[str, SourceInfo
         has_audio=has_audio and not still,
         volume_db=getattr(item, "volume_db", None),
         enabled=bool(getattr(item, "enabled", True)),
+        approximate=approximate_reason(item),
     )
 
 
