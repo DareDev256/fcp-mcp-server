@@ -1072,6 +1072,207 @@ def scene_strip(rows: list, out_dir: Path, fps=24, *, scenes: Optional[list] = N
     return out
 
 
+# ---- the look strip: the frames either side of one cut -------------------------------------
+
+LOOK_PER_SIDE = 3            # frames each side of the cut, at most
+LOOK_STEP = 6                # output frames between two frames of one side, by default
+LOOK_STEP_MAX = 48
+LOOK_FRAME_W, LOOK_FRAME_H = 192, 108
+LOOK_SLOT = 196              # one frame and its labels: "rec 00:00:00:00" is 180 px in the 24 px face
+LOOK_CUT_GAP = 24            # the cut line stands in this gap between the two sides
+LOOK_FLASH = 6               # a picture held fewer frames than this between two others is a flash
+
+
+@dataclass(frozen=True)
+class Cut:
+    """A change of the picture as it is SEEN (connected clips included, from
+    :func:`picture_runs`). ``frame`` is the output frame of the first frame
+    after the cut; ``before``/``after`` are the layers on screen, top first."""
+
+    number: int           # 1-based, in record order
+    frame: int
+    before: tuple
+    after: tuple
+    held_before: int      # frames the outgoing picture held
+    held_after: int       # frames the incoming picture holds
+    last: bool            # the incoming picture runs to the end of the timeline
+
+
+def cut_points(graph) -> list:
+    """Every cut of the picture, in record order."""
+    runs = picture_runs(graph)
+    return [Cut(i, runs[i][0], tuple(runs[i - 1][2]), tuple(runs[i][2]),
+                runs[i - 1][1] - runs[i - 1][0], runs[i][1] - runs[i][0], i == len(runs) - 1)
+            for i in range(1, len(runs))]
+
+
+def _file_point(segment, k: int, edge: str):
+    """Where in its file ``segment`` is at the cut at output frame ``k``: its
+    exact out- or in-point when the cut is that edge of the clip, else the
+    file time of the frame (a connected clip starting over it)."""
+    if segment is None:
+        return None
+    if edge == "out" and frame_of(segment.tl_out) == k:
+        return segment.file_time(segment.duration)
+    if edge == "in" and frame_of(segment.tl_in) == k:
+        return segment.file_in
+    return segment.file_time(Fraction(k - frame_of(segment.tl_in), fg.FPS))
+
+
+def join_key(cut: Cut) -> tuple:
+    """What a join IS, wherever it sits on the record: the file and file time
+    the picture leaves, and the file and file time it comes in at. A ripple
+    upstream moves a cut down the record without changing its join."""
+    out = cut.before[0] if cut.before else None
+    into = cut.after[0] if cut.after else None
+
+    def name(s):
+        return None if s is None else (s.source or s.label)
+
+    return (name(out), _file_point(out, cut.frame, "out"), name(into), _file_point(into, cut.frame, "in"))
+
+
+def changed_cuts(graph, earlier) -> list:
+    """The cuts of ``graph`` whose join is not a join of ``earlier``."""
+    seen = {join_key(c) for c in cut_points(earlier)}
+    return [c for c in cut_points(graph) if join_key(c) not in seen]
+
+
+def strip_frames(graph, cut: Cut, per_side: int = LOOK_PER_SIDE, step: int = LOOK_STEP) -> list:
+    """The output frames a cut's strip shows: ``per_side`` each side,
+    ``step`` frames apart, the last frame before the cut beside the first
+    after it. Each with the layer on top there and the file time it plays."""
+    last = max(0, graph.total_frames - 1)
+    picks = [("before", cut.frame - 1 - step * (per_side - 1 - j)) for j in range(per_side)]
+    picks += [("after", cut.frame + step * j) for j in range(per_side)]
+    out, used = [], set()
+    for side, k in picks:
+        k = min(max(k, 0), last)
+        if k in used:
+            continue
+        used.add(k)
+        layers = tuple(layers_at(graph, k))
+        top = layers[0] if layers else None
+        into = Fraction(k - frame_of(top.tl_in), fg.FPS) if top is not None else None
+        out.append({"frame": k, "side": side, "layers": layers, "segment": top, "into": into,
+                    "file_t": top.file_time(into) if top is not None else None})
+    return out
+
+
+def cut_strip(graph, cut: Cut, out_path: str, *, fps=24, total: int = 0, project: str = "", sha: str = "",
+              per_side: int = LOOK_PER_SIDE, step: int = LOOK_STEP, source_fps=None) -> dict:
+    """One picture of one cut: the frames before it, the cut line, the frames
+    after it, each read from its SOURCE MEDIA at the file time the edit plays
+    there, with its record time (cyan) and source time under it. ``fps`` is
+    the timeline's rate (record timecodes); ``source_fps(path)`` gives a
+    file's own rate (which frame a source time names), 24 when not given.
+    Returns {"path", "raster", "frames", "problems", "marks"}."""
+    if not 1 <= per_side <= LOOK_PER_SIDE:
+        raise ValueError(f"frames must be 1 to {LOOK_PER_SIDE} a side, got {per_side}")
+    if not 1 <= step <= LOOK_STEP_MAX:
+        raise ValueError(f"step must be 1 to {plural(LOOK_STEP_MAX, 'frame')}, got {step}")
+    if shutil.which("ffmpeg") is None:
+        return {"path": None, "raster": None, "frames": [], "problems": [], "marks": []}
+    rate_of = source_fps or (lambda _source: 24)
+    f = rs.face(24)
+    margin, gap = 16, 4
+    group_w = per_side * LOOK_SLOT
+    width = 2 * margin + 2 * group_w + LOOK_CUT_GAP
+    inner = width - 2 * margin
+    right_x = margin + group_w + LOOK_CUT_GAP
+    picks = strip_frames(graph, cut, per_side, step)
+
+    lead = f"cut #{cut.number}" + (f" of {total}" if total else "") + " at "
+    rec = "rec " + timecode(Fraction(cut.frame, fg.FPS), fps)
+    meta = wrap_items([x for x in (project, f"sha256 {sha}" if sha else "",
+                                   f"{plural(per_side, 'frame')} a side, {length_label(step)} apart",
+                                   "read from the source media") if x], f, inner)
+    notes = []  # (line, colour)
+    for t in graph.transitions:
+        if t.start <= cut.frame < t.end:
+            notes += [(line, MUTE) for line in rs.fit(
+                f"{t.name or 'a transition'} ({length_label(t.end - t.start)}) plays over this cut; "
+                "each frame shows its own side's clip", f, inner)]
+    name_before, name_after = picture_name(cut.before), picture_name(cut.after)
+    if cut.after and not cut.last and cut.held_after < LOOK_FLASH:
+        notes += [(line, DANGER) for line in rs.fit(  # red: failure (a flash frame)
+            f"flash: {name_after} is on for {length_label(cut.held_after)}", f, inner)]
+    heads = [rs.fit(f"before: {name_before}", f, group_w - 8), rs.fit(f"after: {name_after}", f, group_w - 8)]
+
+    def labels(pick) -> list:
+        """(text, colour) under one frame: rec (cyan), src, and its clip's
+        name when it is not the one its side is headed with."""
+        rows = [("rec " + timecode(Fraction(pick["frame"], fg.FPS), fps), ACCENT)]
+        top = pick["segment"]
+        if top is None:
+            return rows
+        rows.append(("src " + timecode(top.src_in + pick["into"], rate_of(top.source)), MUTE))
+        own = picture_name(pick["layers"])
+        if own != (name_before if pick["side"] == "before" else name_after):
+            # wrapped short of the slot's edges, so a name under the next frame never runs into it
+            rows += [(line, MUTE) for line in rs.fit(own, f, LOOK_SLOT - 2 * MARK_CLEAR)]
+        return rows
+
+    label_rows = [labels(p) for p in picks]
+    y_heads = margin + (1 + len(meta) + len(notes)) * f.height + 8
+    y_frames = y_heads + max(len(h) for h in heads) * f.height + gap
+    y_labels = y_frames + LOOK_FRAME_H + gap
+    height = y_labels + max(len(rows) for rows in label_rows) * f.height + margin
+    r = rs.Raster.filled(width, height, GROUND)
+
+    y = margin
+    r.text(lead, f, margin, y, INK)
+    r.text(rec, f, margin + f.measure(lead), y, ACCENT)
+    y += f.height
+    for line in meta:
+        r.text(line, f, margin, y, MUTE)
+        y += f.height
+    for line, colour in notes:
+        r.text(line, f, margin, y, colour)  # red: failure (a flash frame) when the note is the flash
+        y += f.height
+    for x0, lines in ((margin, heads[0]), (right_x, heads[1])):
+        for i, line in enumerate(lines):
+            r.text(line, f, x0, y_heads + i * f.height, INK)
+
+    cut_x = margin + group_w + LOOK_CUT_GAP // 2 - 1
+    r.fill(cut_x, y_frames - gap, 2, LOOK_FRAME_H + 2 * gap, ACCENT)
+    marks = [(cut_x, y_frames - gap, 2, LOOK_FRAME_H + 2 * gap, "cut line")]
+
+    befores = [p for p in picks if p["side"] == "before"]
+    afters = [p for p in picks if p["side"] == "after"]
+    slots = {id(p): margin + (per_side - len(befores) + j) * LOOK_SLOT for j, p in enumerate(befores)}
+    slots.update({id(p): right_x + j * LOOK_SLOT for j, p in enumerate(afters)})
+    frames_out = []
+    for pick, rows in zip(picks, label_rows):
+        slot = slots[id(pick)]
+        fx = slot + (LOOK_SLOT - LOOK_FRAME_W) // 2
+        top = pick["segment"]
+        note, colour = "", MUTE
+        if top is None:
+            r.fill(fx, y_frames, LOOK_FRAME_W, LOOK_FRAME_H, PANEL)
+            note = "black"
+        elif top.missing or not top.source or not Path(top.source).is_file():
+            r.fill(fx, y_frames, LOOK_FRAME_W, LOOK_FRAME_H, PANEL)
+            note, colour = "media missing", DANGER  # red: failure (the clip's media is missing)
+        else:
+            pic = exact_frame(top.source, pick["file_t"], rate_of(top.source), LOOK_FRAME_W, LOOK_FRAME_H)
+            if pic is not None:
+                r.paste(pic, fx, y_frames)
+            else:
+                r.fill(fx, y_frames, LOOK_FRAME_W, LOOK_FRAME_H, PANEL)
+                note, colour = "no frame read", DANGER  # red: failure (ffmpeg read no frame)
+        if note:
+            r.text(note, f, fx + (LOOK_FRAME_W - f.measure(note)) // 2,
+                   y_frames + (LOOK_FRAME_H - f.height) // 2, colour)  # red: failure (missing media or no frame)
+        for i, (text, tint) in enumerate(rows):
+            r.text(text, f, slot + (LOOK_SLOT - f.measure(text)) // 2, y_labels + i * f.height, tint)
+        frames_out.append({"frame": pick["frame"], "side": pick["side"], "x": fx, "y": y_frames,
+                           "w": LOOK_FRAME_W, "h": LOOK_FRAME_H, "file_t": pick["file_t"],
+                           "source": top.source if top is not None else None, "labels": [t for t, _ in rows]})
+    problems = rs.legibility_problems(r) + rs.collisions(r) + mark_problems(r.runs, marks)
+    return {"path": r.save(out_path), "raster": r, "frames": frames_out, "problems": problems, "marks": marks}
+
+
 # ---- burn-in -----------------------------------------------------------------------------
 
 BURN_PAD = 8

@@ -70,7 +70,7 @@ from fcpxml.transcribe import transcribe  # noqa: F401  (patched by tests; see a
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
 
-__version__ = "0.39.0"
+__version__ = "0.40.0"
 
 server = Server("fcp-mcp-server", version=__version__)
 # Set after construction: the keyword arrived partway through 1.x, and both
@@ -5109,7 +5109,7 @@ TASK_ACTIONS = frozenset({
     "transcribe_media", "index_build", "find_index", "find_shots",
     "detect_scenes", "scenes_split", "detect_media_silence", "remove_media_silence",
     "detect_beats", "preview_render", "preview_check", "export_role_stems",
-    "gen_fill_gap", "gen_broll", "gen_extend_clip",
+    "gen_fill_gap", "gen_broll", "gen_extend_clip", "look", "find_footage",
 })
 
 

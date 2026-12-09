@@ -61,7 +61,7 @@ the whole cut, filmstrips with their waveforms, Final Cut's role colours, a glyp
 per marker kind, a playhead that snaps to cuts, buttons that call the other
 tools.
 
-**Cut it.** 15 grouped tools, 109 operations: trims, splits, silence removal,
+**Cut it.** 15 grouped tools, 111 operations: trims, splits, silence removal,
 markers from transcripts and beats, rough cuts, keyframes and speed ramps,
 transcript edits, cross-NLE export, and a push into a running Final Cut Pro.
 
@@ -495,7 +495,7 @@ operation goes in `action`:
 ## Tools
 
 As of v0.19.0, the MCP tool list Claude sees by default is **15 grouped
-verbs**, not 109 flat tool names:
+verbs**, not 111 flat tool names:
 
 | Group | Covers |
 |-------|--------|
@@ -506,24 +506,24 @@ verbs**, not 109 flat tool names:
 | `generate` | Building new structure — rough cuts, montages, A/B roll, templates |
 | `transcript` | Local Whisper transcription and transcript-driven cuts; `transcript_pack` puts the whole shoot on one page; `backend: elevenlabs` opts into speaker labels and audio events (audio leaves the machine) |
 | `deliver` | Getting the timeline out — NLE export, reformat, relink, push-to-FCP |
-| `preview` | **Seeing** the edit — a 720p proxy (timecode and names burned in on request), a labelled contact sheet of every clip, and a filmstrip+waveform check read from the SOURCE MEDIA; every picture comes back inline |
+| `preview` | **Seeing** the edit — a 720p proxy (timecode and names burned in on request), a labelled contact sheet of every clip, a filmstrip+waveform check read from the SOURCE MEDIA, and `look`: the source frames either side of every cut (or only the cuts that changed), for the agent to check its own cuts; every picture comes back inline |
 | `watch` | Closing the round-trip — notice the operator's Cmd-E export and diff it against the last one |
 | `index` | The analysis cache — status with its age, warm every source in a timeline, clear. Nothing depends on it; `FCP_MCP_INDEX=off` and every tool still answers, only slower |
 | `scenes` | Shot boundaries from the pixels — list cuts per clip in source and timeline time, drop a marker on each, or split the clips there. PySceneDetect when installed, ffmpeg otherwise |
 | `organize` | Library housekeeping — bulk keywords, ratings and roles over a clip selection; `organize_auto` proposes keywords from captions and transcripts; `history` reads the operation ledger and `undo` moves the last outputs aside (never deletes) |
-| `find` | "Find the shot where…" — a router over transcript words, metadata and offline vision captions that names the tier on every hit; `find_index` warms every source; `find_to_timeline` assembles the hits into a selects reel |
+| `find` | "Find the shot where…" — a router over transcript words, metadata and offline vision captions that names the tier on every hit; `find_index` warms every source; `find_to_timeline` assembles the hits into a selects reel; `find_footage` lists a drive's video and photos by shoot day, read only, never a private folder |
 | `view` | **See the cut inline** — `view_timeline` returns the timeline as an exact rational-time payload that MCP Apps hosts render as an interactive timeline (`ui://fcp/timeline`); `view_clip` is the inspect button. Read-only |
 | `gen` | **Generative fill behind a money gate** — `gen_quote` prices a job (fal Kling/Wan, Gemini Omni Flash; Runway/Luma honest stubs); `gen_fill_gap` / `gen_broll` / `gen_extend_clip` refuse without `quote_id` + `confirm=true`, a key, and a price under `FCP_MCP_GEN_MAX_USD`; the result is ffprobed, attached as a `generated` lane clip with a marker, DTD-checked and journaled |
 
 Each call has the same shape: `{"action": "trim_clip", "args": {...}}`. The
-`action` is one of the 109 operation names below; `args` is whatever that
+`action` is one of the 111 operation names below; `args` is whatever that
 tool always took. The group dispatches straight into the same handler — the
 behavior is identical, only the schema Claude sees up front is smaller. An
 unknown or cross-group action returns an error listing the valid actions for
 that group, so a wrong guess is recoverable in one turn.
 
 **Grouping is what's advertised, not what's callable.** `call_tool` resolves
-every one of the 109 operation names from a handler registry that doesn't care
+every one of the 111 operation names from a handler registry that doesn't care
 what `list_tools` chose to show — an existing MCP config that calls `trim_clip`
 directly keeps working with no changes. If you'd rather also see the flat tool
 schemas (e.g. for debugging, or a client that doesn't like the grouped shape),
@@ -534,7 +534,7 @@ FCP_MCP_LEGACY_TOOLS=1
 ```
 
 This advertises the 78 flat schemas alongside the 15 groups — 93 tools in
-total. The 31 operations that were born as group actions (`preview`, `watch`,
+total. The 33 operations that were born as group actions (`preview`, `watch`,
 `index`, `scenes`, `organize`, `find`, plus `import_edl_json`) have no flat
 schema and are reached through their group.
 The flat tools will not be removed before a 1.0 release.
@@ -805,9 +805,9 @@ ln -s "$PWD/fcp-mcp-server/skill" ~/.claude/skills/final-cut-pro
 
 ---
 
-## All 109 Operations
+## All 111 Operations
 
-The 109 operations below are what the 15 groups in [Tools](#tools) dispatch
+The 111 operations below are what the 15 groups in [Tools](#tools) dispatch
 to — every `action` value the groups accept. The 78 flat-schema operations are
 still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 
@@ -837,15 +837,15 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 | **Media** | 1 | Bulk relink moved/renamed media (rewrite `media-rep` src paths) |
 | **Transcript Intelligence** | 4 | Local Whisper transcription, transcript-driven cuts, filler-word removal, the one-page transcript pack |
 | **Live (macOS)** | 2 | Push FCPXML into the running FCP (zero-click Apple-event import); list open libraries |
-| **Preview** | 5 | Proxy render (burn-in, poster), labelled contact sheet, single frame, filmstrip+waveform check from the source media, text timeline; pictures inline as image blocks |
+| **Preview** | 6 | Proxy render (burn-in, poster), labelled contact sheet, single frame, filmstrip+waveform check from the source media, text timeline, a per-cut filmstrip from the source media (`look`); pictures inline as image blocks |
 | **Watch** | 4 | Start/status/stop an export watch folder; pull the latest export and diff it |
 | **Index** | 3 | Analysis cache status (with age), build, clear |
 | **Scenes** | 3 | Detect shot boundaries, mark them, split on them |
 | **Organize** | 6 | Bulk keywords/ratings/roles, auto-proposed keywords, operation history, hash-checked undo |
-| **Find** | 3 | Shot search across transcript, metadata and vision tiers; warm the index; assemble a selects reel |
+| **Find** | 4 | Shot search across transcript, metadata and vision tiers; warm the index; assemble a selects reel; list a drive's footage by shoot day (`find_footage`, read only) |
 | **View** | 2 | The MCP Apps timeline payload (`view_timeline`) and the clip inspector (`view_clip`) |
 | **Generative fill** | 4 | Quote a job, then fill a gap, add B-roll or extend a clip against a confirmed quote |
-| | **109** | |
+| | **111** | |
 
 <details>
 <summary><strong>Full tool reference (click to expand)</strong></summary>
@@ -898,8 +898,8 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 #### v0.9.0 — Live Mode (macOS + Final Cut Pro) — 2 tools
 `push_to_fcp` (zero-click FCPXML import into the running FCP via Apple event) · `list_fcp_libraries` (enumerate open libraries/events/projects)
 
-#### v0.17.0 — Preview — 5 group actions
-`preview_render` · `preview_sheet` · `preview_frame` · `preview_check` · `preview_timeline`
+#### v0.17.0 — Preview — 6 group actions
+`preview_render` · `preview_sheet` · `preview_frame` · `preview_check` · `preview_timeline` · `look` (v0.40.0: one filmstrip per cut, the frames either side read from the source media; every cut, `cuts: [n]`, or the cuts whose join changed against `before`)
 
 Since v0.28.0 the proxy is exactly as long as the timeline, and every instant
 of it is the timeline's own picture or a black substitute the report names.
@@ -933,8 +933,8 @@ default and every preview picture is labelled and returned inline (see
 #### v0.19.0 — Organize — 6 group actions
 `organize_keywords` (add / remove / replace over a selection by glob name, keyword or role) · `organize_rate` (favorite / rejected / clear) · `organize_roles` · `organize_auto` (proposes keywords from cached captions and transcripts; never transcribes; `apply=true` writes) · `history` (the operation ledger as a table with ages) · `undo` (moves the last N recorded outputs to `<journal>/undone/` — never deletes, refuses on hash mismatch)
 
-#### v0.19.0 — Find — 3 group actions
-`find_shots` (tiered router — transcript, metadata, vision — with the tier and a `why` on every hit; at most 20 live captions per call) · `find_index` (warm transcripts, scenes and opt-in captions for every source, reporting each as done / skipped / unavailable) · `find_to_timeline` (assemble the hits into a `_found` selects reel under the diversity constraint)
+#### v0.19.0 — Find — 4 group actions
+`find_shots` (tiered router — transcript, metadata, vision — with the tier and a `why` on every hit; at most 20 live captions per call) · `find_index` (warm transcripts, scenes and opt-in captions for every source, reporting each as done / skipped / unavailable) · `find_to_timeline` (assemble the hits into a `_found` selects reel under the diversity constraint) · `find_footage` (v0.40.0: a drive under /Volumes or a folder in your home folder, its video and photos by shoot day, newest first; read only; refuses private folders such as Library or .ssh)
 
 </details>
 
@@ -984,7 +984,7 @@ default and every preview picture is labelled and returned inline (see
 ```
 fcp-mcp-server/           ~15.7k lines Python
 ├── server.py              MCP entry point — 15 grouped tools advertised by default
-│                          (TOOL_GROUPS), dispatching into 109 handlers
+│                          (TOOL_GROUPS), dispatching into 111 handlers
 │                          (TOOL_HANDLERS); 5 prompts, resource discovery.
 │                          FCP_MCP_LEGACY_TOOLS=1 re-advertises the flat tools.
 │                          Binds itself to tools/ via bind_server() — group modules

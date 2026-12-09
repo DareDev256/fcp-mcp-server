@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-09
+
+Minor release: two new operations, nothing existing changes its output. 111 operations in the same 15 groups.
+
+### Added
+- **`preview.look`**: the agent looks at its own cuts before it says done. One filmstrip per cut, returned as an
+  image block plus its path: the frames before the cut and after it (`frames`, 1 to 3 a side, `step` frames
+  apart), each read from the SOURCE MEDIA at the file time the edit plays there, with its record time and source
+  time under it, the cut line between the two sides, the clip names, a transition that plays over the cut, and a
+  flash said in red. A cut is a change of the picture as seen (connected clips included). Which cuts: every cut;
+  the ones named in `cuts`; or, with `before` (an earlier version of the timeline), the ones whose join changed. A
+  join is the file and file time the picture leaves and the file and file time it comes in at, so a ripple
+  upstream moves a cut without changing it. Four cuts a call, one inline picture each; the rest are named for the
+  next call (`cuts=[...]`). `before` goes through the same path validator as `filepath`; the pictures land in the
+  private preview cache. It looks once: repairing and looking again, three passes at most, is the caller's loop.
+- **`find.find_footage`**: what is on a drive, by shoot day, newest first. A read-only walk of a folder or drive
+  for video and photos with each file's kind, length (ffprobe), size, time and path; filters `kind`, `date` or
+  `since`/`until` (YYYY-MM-DD), `name`, and `limit` (200, at most 2000; what it leaves out is counted). Ported from
+  work-timeline's drive view with its safety rules: only a drive under /Volumes or a folder in the home folder,
+  judged on the real path; never a private folder (`Library`, `Keychains`, `.ssh`, `.secrets`, `.aws`, `.gnupg`,
+  `.config` and others, compared case-blind) asked for or reached by the walk; bundles, proxy folders, hidden
+  folders and symlinks are not entered; a file under 30 KB is a thumbnail. Nothing is written to the folder. The
+  server's listing sandbox (`FCP_PROJECTS_DIR(S)`) and discovery cap apply on top. stdlib and ffprobe only.
+
+### Changed
+- The `preview` and `find` group descriptions were shortened to make room for the two actions inside the schema
+  budget (30,710 of 30,714 characters, the budget not raised); no operation's behaviour changed.
+
 ## [0.39.0] - 2026-12-07
 
 Minor release: `diagnose` can now report WARN or FAIL on files it used to pass (the new Source range check).

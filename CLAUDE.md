@@ -2,7 +2,7 @@
 
 ## What This Is
 
-MCP server that reads/writes Final Cut Pro XML (FCPXML) files. 15 grouped tools (`inspect`, `diagnose`, `edit`, `mark`, `generate`, `transcript`, `deliver`, `preview`, `watch`, `index`, `scenes`, `organize`, `find`, `view`, `gen`) are advertised by default, dispatching into 109 underlying operations for timeline analysis, batch editing, QC, generation, multi-track support, media relink, NLE export, transcript-based editing (local Whisper, or ElevenLabs Scribe opt-in for speakers), shot-boundary detection, bulk library organization with a journal-backed `undo`, tiered shot search (transcript → metadata → offline MLX captions), a review gate on `deliver`, an MCP Apps timeline the host renders inline (`view`), generative fill behind a quote-then-confirm money gate (`gen`), an `expected_sha256` project guard on every filepath action, and LIVE FCP control (push_to_fcp / list_fcp_libraries via Apple events). Set `FCP_MCP_LEGACY_TOOLS=1` to also advertise the 78 flat tool schemas (93 advertised in total; the 31 operations born as group actions — preview, watch, index, scenes, organize, find, view, gen, import_edl_json — have no flat schema). Reads FCPXML 1.8–1.14 (incl. `.fcpxmld` bundles with sidecar preservation), writes 1.13 by default. Dual-mode (XML + Live) direction: `docs/CAPABILITY-AUDIT-2026-06.md`.
+MCP server that reads/writes Final Cut Pro XML (FCPXML) files. 15 grouped tools (`inspect`, `diagnose`, `edit`, `mark`, `generate`, `transcript`, `deliver`, `preview`, `watch`, `index`, `scenes`, `organize`, `find`, `view`, `gen`) are advertised by default, dispatching into 111 underlying operations for timeline analysis, batch editing, QC, generation, multi-track support, media relink, NLE export, transcript-based editing (local Whisper, or ElevenLabs Scribe opt-in for speakers), shot-boundary detection, bulk library organization with a journal-backed `undo`, tiered shot search (transcript → metadata → offline MLX captions), a read-only footage finder for a drive (`find_footage`), a per-cut filmstrip the agent checks its own cuts with (`look`), a review gate on `deliver`, an MCP Apps timeline the host renders inline (`view`), generative fill behind a quote-then-confirm money gate (`gen`), an `expected_sha256` project guard on every filepath action, and LIVE FCP control (push_to_fcp / list_fcp_libraries via Apple events). Set `FCP_MCP_LEGACY_TOOLS=1` to also advertise the 78 flat tool schemas (93 advertised in total; the 33 operations born as group actions — preview, watch, index, scenes, organize, find, view, gen, import_edl_json — have no flat schema). Reads FCPXML 1.8–1.14 (incl. `.fcpxmld` bundles with sidecar preservation), writes 1.13 by default. Dual-mode (XML + Live) direction: `docs/CAPABILITY-AUDIT-2026-06.md`.
 
 ## Architecture
 
@@ -10,7 +10,7 @@ MCP server that reads/writes Final Cut Pro XML (FCPXML) files. 15 grouped tools 
 server.py           — MCP server entry point. 78 flat tool definitions, handlers, resources, prompts.
                       Dispatch dict pattern: TOOL_HANDLERS maps tool names → async handler functions.
 TOOL_GROUPS         — 15 grouped verbs advertised by default. Dispatch into
-                      TOOL_HANDLERS, which holds all 109 handlers. New groups are
+                      TOOL_HANDLERS, which holds all 111 handlers. New groups are
                       defined in tools/ and merged in by _merge_extra_tools().
                       Hiding a tool from list_tools does NOT stop it dispatching.
                       _journaled is the one seam every call crosses: the
@@ -82,6 +82,16 @@ fcpxml/find.py      — PURE ranking over transcript words and metadata ranges;
                       reads visual, or when tiers 1-2 fall short; at most
                       MAX_LIVE_FRAMES live captions per call. It never
                       transcribes — index, then sidecar, then "no transcript".
+fcpxml/footage.py   — (0.40) find_footage's walk, ported from work-timeline's
+                      drive.py: READ ONLY (no cache, sidecar or index row; the
+                      only process is ffprobe for a listed video's length).
+                      refusal() judges the REAL path: under /Volumes or the home
+                      folder ($HOME, which is how tests point it at a temp dir),
+                      and no part of it on DENY_LOW, compared case-blind. The
+                      walk skips DENY names, hidden dirs, bundles, PROXY_DIRS
+                      and symlinks; under MIN_BYTES is a thumbnail. Day = the
+                      file's mtime. tools/footage.py adds the server's listing
+                      sandbox and MAX_DISCOVERY_FILES on top.
 fcpxml/vlm.py       — Offline MLX captions ([find] extra, Apple Silicon only).
                       Captions a frame downscaled to CAPTION_SHORT_SIDE=1080 (short
                       edge, aspect kept): Qwen-VL tokenizes by pixel area, so 4K
@@ -187,7 +197,12 @@ fcpxml/proofs.py    — (0.32) Every labelled picture: contact_sheet (every VIDE
                       threshold visual_check passed to silent_spans. Burn-in
                       chips sit inside 5% action safe (action_safe()). The
                       sheet draws ONE red badge per FAIL (the card that
-                      flashes). scene_strip, the burn-in,
+                      flashes). scene_strip, the burn-in, cut_strip (0.40,
+                      `look`: one picture per cut, frames each side read from
+                      the SOURCE media at the file time played; cut_points are
+                      picture_runs boundaries; changed_cuts compares join_key,
+                      the files and file times either side, so a ripple moves a
+                      cut without changing it),
                       text_timeline (EDL rows), and picture_runs/layers_at: what
                       fills the frame, top layer first. validate_timeline's flash
                       check reads picture_runs, not clip lengths alone, and its
