@@ -8,7 +8,6 @@ to a new path under the input's folder.
 from __future__ import annotations
 
 import json
-import os
 from types import SimpleNamespace
 
 from mcp.types import Tool
@@ -267,7 +266,7 @@ async def handle_set_custom_lut(arguments: dict) -> list:
         "clips": clip_edits.set_custom_lut(modifier.root, targets, reference, arguments.get("input_space", "Rec. 709"),
                                            arguments.get("output_space", "Rec. 709"), arguments.get("mix")),
         "id_source": source,
-        "file_name": os.path.basename(lut),
+        "file_name": custom_lut.name_on_disk(lut),
         "note": ("Final Cut's id for this file name. If Final Cut has never loaded this .cube, choose it once in any "
                  "clip's Custom LUT (Video inspector) and every clip using it comes online; that holds for every "
                  "later timeline too. A LUT changed under the same file name keeps its id: choose it again to "

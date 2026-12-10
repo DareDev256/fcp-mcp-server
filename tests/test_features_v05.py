@@ -611,7 +611,7 @@ class TestReformat:
     def test_reformat_names_the_format_the_way_final_cut_does(self):
         """A standard size gets Final Cut's enumerated name; a custom size gets none.
         "FFVideoFormat3840x2160" made Final Cut warn "Encountered an unexpected value (format=...)"."""
-        for (w, h), want in {(3840, 2160): "FFVideoFormat2160p24", (1080, 1920): None}.items():
+        for (w, h), want in {(3840, 2160): "FFVideoFormat3840x2160p24", (1080, 1920): None}.items():
             path = _write_temp_fcpxml(ROLES_XML)
             out = path.replace('.fcpxml', '_reformat.fcpxml')
             try:
@@ -626,9 +626,55 @@ class TestReformat:
                         os.unlink(f)
 
     def test_video_format_names(self):
-        assert FCPXMLModifier._video_format_name(3840, 2160, "1001/30000s") == "FFVideoFormat2160p2997"
+        # As Final Cut 12's own exports name them.
+        assert FCPXMLModifier._video_format_name(3840, 2160, "1001/30000s") == "FFVideoFormat3840x2160p2997"
         assert FCPXMLModifier._video_format_name(1920, 1080, "1/25s") == "FFVideoFormat1080p25"
-        assert FCPXMLModifier._video_format_name(4096, 2160, "1001/30000s") is None
+        # Final Cut writes whole rates over 100 as well: same name.
+        assert FCPXMLModifier._video_format_name(1920, 1080, "100/2400s") == "FFVideoFormat1080p24"
+        assert FCPXMLModifier._video_format_name(1920, 1080, "100/3000s") == "FFVideoFormat1080p30"
+        assert FCPXMLModifier._video_format_name(1920, 1080, "1000/25000s") == "FFVideoFormat1080p25"
+        assert FCPXMLModifier._video_format_name(1920, 1080, "1/23s") is None
+        assert FCPXMLModifier._video_format_name(1080, 1920, "1/30s") is None
+
+    def test_reformat_resizes_the_project_not_a_compound_clip(self):
+        """A compound clip's <sequence> in <resources> comes first in the file. With its own
+        format, './/sequence' resized that one and left the project's."""
+        xml = '''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.11">
+    <resources>
+        <format id="r1" name="FFVideoFormat1080p30" frameDuration="1/30s" width="1920" height="1080"/>
+        <format id="r9" name="FFVideoFormat720p30" frameDuration="1/30s" width="1280" height="720"/>
+        <media id="r5" name="Compound">
+            <sequence format="r9" duration="30/30s" tcStart="0s">
+                <spine><gap name="Gap" offset="0s" duration="30/30s" start="0s"/></spine>
+            </sequence>
+        </media>
+    </resources>
+    <library>
+        <event name="E">
+            <project name="P">
+                <sequence format="r1" duration="30/30s" tcStart="0s">
+                    <spine><ref-clip ref="r5" name="Compound" offset="0s" duration="30/30s"/></spine>
+                </sequence>
+            </project>
+        </event>
+    </library>
+</fcpxml>'''
+        path = _write_temp_fcpxml(xml)
+        out = path.replace('.fcpxml', '_reformat.fcpxml')
+        try:
+            modifier = FCPXMLModifier(path)
+            modifier.reformat_resolution(3840, 2160)
+            modifier.save(out)
+            formats = {f.get('id'): f for f in ET.parse(out).iter('format')}
+            assert (formats['r1'].get('width'), formats['r1'].get('height')) == ('3840', '2160')
+            assert formats['r1'].get('name') == 'FFVideoFormat3840x2160p30'
+            assert (formats['r9'].get('width'), formats['r9'].get('height')) == ('1280', '720')
+        finally:
+            for f in (path, out):
+                if os.path.exists(f):
+                    os.unlink(f)
 
     def test_social_formats_dict(self):
         formats = FCPXMLModifier.SOCIAL_FORMATS

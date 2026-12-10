@@ -81,6 +81,45 @@ def test_insert_clip_keeps_a_tight_sequence_tight(temp_fcpxml):
         assert modifier._parse_time(sequence.get('duration')) == modifier._spine_span(spine)
 
 
+
+@pytest.mark.parametrize('position', ['start', 'end'])
+def test_insert_clip_keeps_a_sequence_run_out(temp_fcpxml, position):
+    """A sequence that declared a run-out past its spine grows by the clip and keeps it."""
+    modifier = FCPXMLModifier(temp_fcpxml)
+    spine = modifier._get_spine()
+    sequence = modifier._sequence_of(spine)
+    runout = modifier._parse_time('2f')
+    sequence.set('duration', (modifier._spine_span(spine) + runout).to_fcpxml())
+    modifier.insert_clip(asset_id='r3', position=position, duration='3s')
+    assert modifier._parse_time(sequence.get('duration')) == modifier._spine_span(spine) + runout
+
+
+LIBRARY_CLIPS_ONLY = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.11">
+    <resources>
+        <format id="r1" name="FFVideoFormat1080p30" frameDuration="1/30s" width="1920" height="1080"/>
+        <asset id="r2" name="Take" start="0s" duration="300/30s" hasVideo="1" format="r1">
+            <media-rep kind="original-media" src="file:///tmp/take.mov"/>
+        </asset>
+    </resources>
+    <library>
+        <event name="E">
+            <asset-clip ref="r2" name="Take" duration="150/30s" format="r1"/>
+        </event>
+    </library>
+</fcpxml>"""
+
+
+def test_trim_without_ripple_on_library_clips_only(tmp_path):
+    """A file with no project (event clips only) has no spine; trimming without a ripple still works."""
+    path = tmp_path / "library.fcpxml"
+    path.write_text(LIBRARY_CLIPS_ONLY)
+    modifier = FCPXMLModifier(str(path))
+    clip = modifier.trim_clip(clip_id='Take', trim_end='-30f', ripple=False)
+    assert modifier._parse_time(clip.get('duration')) == modifier._parse_time('120/30s')
+
+
 def test_insert_clip_at_timecode(temp_fcpxml):
     """Insert a library clip at a specific timecode."""
     modifier = FCPXMLModifier(temp_fcpxml)

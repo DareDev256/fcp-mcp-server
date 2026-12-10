@@ -62,6 +62,10 @@ def test_reference_takes_the_id_from_the_file_name_not_its_bytes(tmp_path):
     path.write_text(CUBE.replace("1 1 1", "0.9 0.9 0.9"))
     assert custom_lut.lut_reference(str(path)) == f"{custom_lut.fcp_lut_id('look.cube')}:look"
     assert custom_lut.lut_reference(str(path), "Day 1") == f"{custom_lut.fcp_lut_id('look.cube')}:Day 1"
+    if (tmp_path / "LOOK.CUBE").exists():  # case-insensitive volume (macOS default)
+        # Final Cut hashes the name it copied, the one on disk, not the casing passed in.
+        assert custom_lut.lut_reference(str(tmp_path / "LOOK.CUBE")) == f"{custom_lut.fcp_lut_id('look.cube')}:LOOK"
+    assert custom_lut.name_on_disk(str(tmp_path / "missing.cube")) == "missing.cube"
     bad = tmp_path / "notes.cube"
     bad.write_text("hello")
     with pytest.raises(ValueError, match="not a .cube"):

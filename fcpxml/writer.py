@@ -2571,7 +2571,10 @@ class FCPXMLModifier:
         # the clip changes: trimming the last clip changes the spine's end, so
         # checking afterwards (as the ripple does) never found it tight and the
         # sequence kept its old length.
-        spine = self._get_spine()
+        try:
+            spine = self._get_spine()
+        except ValueError:
+            spine = None  # library clips only: nothing to ripple, no sequence to keep in step
         sequence = self._sequence_of(spine) if spine is not None else None
         in_spine = spine is not None and any(child is clip for child in spine)
         old_span = self._spine_span(spine) if in_spine else None
@@ -3574,12 +3577,14 @@ class FCPXMLModifier:
             **extra,
         )
 
-        # A sequence that ended where its spine ended still does after the
-        # insert. Checked before the insert: _ripple_from_index alone can't
-        # tell, because by then the new clip already overlaps the next one.
+        # The sequence grows with the spine and keeps whatever it declared past
+        # the spine's end: a tight sequence stays tight, and one with a run-out
+        # (Final Cut's own exports often declare a frame or two more) keeps it.
+        # Read before the insert: _ripple_from_index alone can't tell, because by
+        # then the new clip already overlaps the next one.
         sequence = self._sequence_of(spine)
-        tight = sequence is not None and self._spine_span(spine) == self._parse_time(
-            sequence.get('duration', '0s'))
+        old_span = self._spine_span(spine)
+        old_seq = self._parse_time(sequence.get('duration', '0s')) if sequence is not None else None
 
         # Insert into spine
         spine.insert(insert_index, new_clip)
@@ -3587,8 +3592,11 @@ class FCPXMLModifier:
         # Ripple subsequent clips if needed
         if ripple and insert_index < len(spine_children):
             self._ripple_from_index(spine, insert_index + 1, clip_duration)
-        if tight:
-            sequence.set('duration', self._spine_span(spine).to_fcpxml())
+        if sequence is not None:
+            new_span = self._spine_span(spine)
+            runout = old_seq - old_span if old_seq > old_span else TimeValue.zero()
+            if new_span + runout > old_seq:
+                sequence.set('duration', (new_span + runout).to_fcpxml())
 
         # Add to clip index
         clip_id = f"inserted_{len(self.clips)}"
@@ -4144,7 +4152,11 @@ class FCPXMLModifier:
             width: Target width in pixels
             height: Target height in pixels
         """
-        sequence = self.root.find('.//sequence')
+        # The project's sequence: './/sequence' finds a compound clip's in
+        # <resources> first, and with its own format the project kept its size.
+        sequence = self.root.find('.//project/sequence')
+        if sequence is None:
+            sequence = self.root.find('.//sequence')
         target = sequence.get('format') if sequence is not None else None
         for fmt in self.root.findall('.//format'):
             if target and fmt.get('id') != target:
@@ -4157,16 +4169,23 @@ class FCPXMLModifier:
             elif 'name' in fmt.attrib:
                 del fmt.attrib['name']  # a custom size: Final Cut writes no name for one
 
-    # Final Cut's enumerated names for the standard sizes ("FFVideoFormat2160p2997"); any other
-    # name ("FFVideoFormat3840x2160") imports with "Encountered an unexpected value (format=...)".
-    _FORMAT_HEIGHTS = {(1280, 720): "720p", (1920, 1080): "1080p", (3840, 2160): "2160p"}
-    _FORMAT_RATES = {"1001/24000s": "2398", "1/24s": "24", "1/25s": "25", "1001/30000s": "2997",
-                     "1/30s": "30", "1/50s": "50", "1001/60000s": "5994", "1/60s": "60"}
+    # Final Cut's names for the standard sizes, as its exports write them ("FFVideoFormat1080p2997",
+    # "FFVideoFormat3840x2160p2997"); a size without one gets no name, as Final Cut writes a custom size.
+    # A made-up name ("FFVideoFormat3840x2160") imports with "Encountered an unexpected value (format=...)".
+    _FORMAT_SIZES = {(1280, 720): "720p", (1920, 1080): "1080p",
+                     (3840, 2160): "3840x2160p", (4096, 2160): "4096x2160p"}
+    # By value: Final Cut writes 30 fps as 100/3000s as often as 1/30s.
+    _FORMAT_RATES = {Fraction(1001, 24000): "2398", Fraction(1, 24): "24", Fraction(1, 25): "25",
+                     Fraction(1001, 30000): "2997", Fraction(1, 30): "30", Fraction(1, 50): "50",
+                     Fraction(1001, 60000): "5994", Fraction(1, 60): "60"}
 
     @classmethod
     def _video_format_name(cls, width: int, height: int, frame_duration: Optional[str]) -> Optional[str]:
-        size = cls._FORMAT_HEIGHTS.get((int(width), int(height)))
-        rate = cls._FORMAT_RATES.get(frame_duration or "")
+        size = cls._FORMAT_SIZES.get((int(width), int(height)))
+        try:
+            rate = cls._FORMAT_RATES.get(Fraction((frame_duration or "").rstrip("s")))
+        except (ValueError, ZeroDivisionError):
+            rate = None
         return f"FFVideoFormat{size}{rate}" if size and rate else None
 
     # ========================================================================

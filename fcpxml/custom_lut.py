@@ -186,7 +186,27 @@ def lut_reference(path: str, name: str | None = None) -> str:
     label = name or Path(path).stem
     if ":" in label:
         raise ValueError("A LUT name cannot contain ':'")
-    return f"{fcp_lut_id(Path(path).name)}:{label}"
+    return f"{fcp_lut_id(name_on_disk(path))}:{label}"
+
+
+def name_on_disk(path: str) -> str:
+    """The file's name as the folder lists it. On a case-insensitive volume
+    ``LOOK.CUBE`` opens ``look.cube``, but Final Cut hashes the name it copied,
+    which is the one on disk."""
+    import os
+    import unicodedata
+    p = Path(path)
+    try:
+        names = os.listdir(p.parent if str(p.parent) else ".")
+    except OSError:
+        return p.name
+    if p.name in names:
+        return p.name
+    want = unicodedata.normalize("NFC", p.name).casefold()
+    for entry in names:
+        if unicodedata.normalize("NFC", entry).casefold() == want:
+            return entry
+    return p.name
 
 
 def known_lut_ids(root) -> dict:
