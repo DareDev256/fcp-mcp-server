@@ -8,6 +8,7 @@ to a new path under the input's folder.
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 from mcp.types import Tool
@@ -87,7 +88,7 @@ ACTION_SCHEMAS = {
             "clip_paths": {"type": "array", "minItems": 1, "maxItems": MAX_CLIPS, "items": _CLIP_PATH},
             "lut_path": {"type": "string", "description": "The .cube file."},
             "lut_id": {"type": "string", "pattern": "^[0-9a-f]{32}$",
-                       "description": "Final Cut's id for this LUT, read from an export. Default: the id Final Cut already wrote for a LUT of this name in the timeline, else a placeholder (shows Offline until chosen once)."},
+                       "description": "Override Final Cut's id for this LUT. Default: computed from the file name, the way Final Cut computes it."},
             "name": {"type": "string", "description": "Name shown in Final Cut (default: the file name)."},
             "input_space": {"type": "string", "enum": ["Rec. 709"], "default": "Rec. 709"},
             "output_space": {"type": "string", "enum": ["Rec. 709"], "default": "Rec. 709"},
@@ -148,9 +149,9 @@ _DESCRIPTIONS = {
     ),
     "set_custom_lut": (
         "Put Final Cut's built-in Custom LUT effect on clips by clip_path, encoded the way Final Cut writes it. "
-        "Final Cut resolves a LUT by its own id (not the file's MD5): the id it already wrote for a LUT of this name "
-        "in the timeline is reused, or pass lut_id. A LUT Final Cut never loaded gets a placeholder and shows Offline "
-        "until chosen once; export and run again. Replaces an existing Custom LUT. "
+        "The LUT's id is computed from its file name, as Final Cut computes it, so no export is needed. Final Cut "
+        "must hold the file: a .cube never chosen in Final Cut shows Offline until it is chosen once in any clip's "
+        "Custom LUT (once per file name, for every timeline). Replaces an existing Custom LUT. "
         "Writes a new file after available Apple DTD validation."
     ),
     "set_project_name": (
@@ -257,21 +258,20 @@ async def handle_set_custom_lut(arguments: dict) -> list:
     if not isinstance(lut, str) or not lut or "\x00" in lut:
         raise ValueError("lut_path must be a nonempty path without null bytes")
     _common.tools.server_module()._enforce_read_roots(lut, "LUT path")
-    placeholder = custom_lut.lut_reference(lut, arguments.get("name"))
-    md5, _, name = placeholder.partition(":")
-    srv = _common.tools.server_module()
-    known = custom_lut.known_lut_ids(srv.FCPXMLModifier(srv._validate_filepath(arguments["filepath"], (".fcpxml", ".fcpxmld"))).root)
-    lut_id = arguments.get("lut_id") or known.get(name) or md5
-    source = "given" if arguments.get("lut_id") else "final_cut" if known.get(name) and known[name] != md5 else "placeholder"
+    computed, _, name = custom_lut.lut_reference(lut, arguments.get("name")).partition(":")
+    lut_id = arguments.get("lut_id") or computed
+    source = "given" if arguments.get("lut_id") else "file_name"
     reference = f"{lut_id}:{name}"
     result = await _write(arguments, "set_custom_lut", "_lut", lambda modifier: {
         "lut": reference,
         "clips": clip_edits.set_custom_lut(modifier.root, targets, reference, arguments.get("input_space", "Rec. 709"),
                                            arguments.get("output_space", "Rec. 709"), arguments.get("mix")),
         "id_source": source,
-        "note": ("Final Cut's own id for this LUT: it resolves on import." if source != "placeholder" else
-                 "Placeholder id: Final Cut shows this LUT Offline. Choose the .cube once in any clip's Custom LUT, "
-                 "export, and run set_custom_lut again on that export to give every clip Final Cut's id.")})
+        "file_name": os.path.basename(lut),
+        "note": ("Final Cut's id for this file name. If Final Cut has never loaded this .cube, choose it once in any "
+                 "clip's Custom LUT (Video inspector) and every clip using it comes online; that holds for every "
+                 "later timeline too. A LUT changed under the same file name keeps its id: choose it again to "
+                 "replace Final Cut's copy.")})
     return result
 
 

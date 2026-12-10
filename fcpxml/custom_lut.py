@@ -8,15 +8,18 @@ NSKeyedArchiver binary plist, framed and encoded like this:
     8-byte big-endian length + b"*" + bplist, zero-padded to a multiple of 3 bytes,
     then base64 with the alphabet  * - 0-9 A-Z a-z  and no padding characters.
 
-``<md5>`` is the id of the LUT in Final Cut's own LUT repository. Final Cut
-computes it itself, and it is NOT the MD5 of the file's bytes (verified on
-Final Cut 12: a .cube with file MD5 97f8b346... was registered as c8adacad...).
-So the id Final Cut wrote is the one to use: :func:`known_lut_ids` reads the
-ids already in a timeline, and a LUT is written with the id Final Cut gave a
-LUT of the same name. A LUT Final Cut has never loaded gets the file's MD5 as
-a placeholder and shows as "Offline" until it is chosen once in Final Cut;
-export after that and write it again to pick up Final Cut's id. The encoder here
-reproduces a Final Cut 12 export byte for byte (tests/test_custom_lut.py).
+``<md5>`` is the id of the LUT in Final Cut's LUT repository, and it depends
+only on the LUT's file name: the MD5 of the name (``"look.cube"``, extension and
+case as on disk) in UTF-16LE, written as four 32-bit words in little-endian
+order. Final Cut's ``PAELUTRepositoryController`` keys a LUT by
+``PCMD5HashWithNSString`` of its path relative to the repository folder, and a
+chosen LUT is copied into that folder under its own name. :func:`fcp_lut_id`
+computes it (checked against three ids Final Cut wrote, tests/test_custom_lut.py).
+Final Cut still needs the file in its repository folder, which is inside its
+sandbox: a LUT never chosen there shows "Offline" until it is chosen once in any
+clip's Custom LUT. After that every timeline that names it resolves, and a LUT
+changed under the same file name keeps its id. The encoder here reproduces a
+Final Cut 12 export byte for byte.
 """
 
 from __future__ import annotations
@@ -167,24 +170,31 @@ def effect_config() -> str:
     })).decode("ascii")
 
 
+def fcp_lut_id(file_name: str) -> str:
+    """Final Cut's id for a LUT file: MD5 of its file name in UTF-16LE, as four little-endian 32-bit words."""
+    if not file_name or "/" in file_name:
+        raise ValueError("fcp_lut_id takes a file name, not a path")
+    digest = hashlib.md5(file_name.encode("utf-16-le")).digest()
+    return "".join(digest[i:i + 4][::-1].hex() for i in range(0, 16, 4))
+
+
 def lut_reference(path: str, name: str | None = None) -> str:
-    """``"<md5 of the file's bytes>:<name>"`` for a .cube file."""
+    """``"<Final Cut's id>:<name>"`` for a .cube file: the id comes from the file name, the name defaults to its stem."""
     data = Path(path).read_bytes()
     if b"LUT_3D_SIZE" not in data and b"LUT_1D_SIZE" not in data:
         raise ValueError(f"{Path(path).name} is not a .cube LUT (no LUT_3D_SIZE / LUT_1D_SIZE)")
     label = name or Path(path).stem
     if ":" in label:
         raise ValueError("A LUT name cannot contain ':'")
-    return f"{hashlib.md5(data).hexdigest()}:{label}"
+    return f"{fcp_lut_id(Path(path).name)}:{label}"
 
 
 def known_lut_ids(root) -> dict:
-    """{name: id} for every Custom LUT already in the timeline, as Final Cut wrote it.
+    """{name: id} for every Custom LUT already in the timeline.
 
-    When one name carries several ids (a placeholder written by a tool plus the
-    one Final Cut gave the LUT when it was chosen), the least common id wins:
-    the placeholders are the bulk, Final Cut's is the clip someone fixed by hand.
-    A name that has only one id is returned with it whether or not it resolves.
+    When one name carries several ids (old placeholders written by a tool before
+    :func:`fcp_lut_id`, plus the one Final Cut wrote when it was chosen), the
+    least common id wins: the placeholders are the bulk.
     """
     from collections import Counter
     seen: dict = {}

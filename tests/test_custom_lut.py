@@ -38,11 +38,30 @@ def test_the_reference_reads_back():
     assert custom_lut.lut_reference_from_param(value) == "0123456789abcdef0123456789abcdef:grade-main"
 
 
-def test_placeholder_reference_is_the_md5_of_the_file(tmp_path):
-    import hashlib
+# An id Final Cut wrote for a LUT it loaded: the public export above (初眸.CUBE, non-ASCII, upper-case extension).
+FINAL_CUT_IDS = {
+    "初眸.CUBE": "242c87f74ab51f05bb9f3e715b35bb3f",
+}
+
+
+@pytest.mark.parametrize("file_name,expected", FINAL_CUT_IDS.items())
+def test_the_id_is_the_one_final_cut_computes_from_the_file_name(file_name, expected):
+    assert custom_lut.fcp_lut_id(file_name) == expected
+
+
+def test_the_id_follows_the_file_name_exactly():
+    assert custom_lut.fcp_lut_id("初眸.cube") != custom_lut.fcp_lut_id("初眸.CUBE")
+    with pytest.raises(ValueError, match="file name"):
+        custom_lut.fcp_lut_id("/luts/look.cube")
+
+
+def test_reference_takes_the_id_from_the_file_name_not_its_bytes(tmp_path):
     path = tmp_path / "look.cube"
     path.write_text(CUBE)
-    assert custom_lut.lut_reference(str(path)) == f"{hashlib.md5(CUBE.encode()).hexdigest()}:look"
+    assert custom_lut.lut_reference(str(path)) == f"{custom_lut.fcp_lut_id('look.cube')}:look"
+    path.write_text(CUBE.replace("1 1 1", "0.9 0.9 0.9"))
+    assert custom_lut.lut_reference(str(path)) == f"{custom_lut.fcp_lut_id('look.cube')}:look"
+    assert custom_lut.lut_reference(str(path), "Day 1") == f"{custom_lut.fcp_lut_id('look.cube')}:Day 1"
     bad = tmp_path / "notes.cube"
     bad.write_text("hello")
     with pytest.raises(ValueError, match="not a .cube"):
@@ -94,23 +113,21 @@ def test_known_ids_prefer_the_one_final_cut_wrote_over_placeholders():
     assert custom_lut.known_lut_ids(root) == {"look": "c" * 32}
 
 
-async def test_set_custom_lut_reuses_final_cuts_id_from_the_timeline(tmp_path, monkeypatch):
+async def test_set_custom_lut_writes_final_cuts_id_over_old_placeholders(tmp_path, monkeypatch):
     import hashlib
     lut = tmp_path / "look.cube"
     lut.write_text(CUBE)
-    md5 = hashlib.md5(CUBE.encode()).hexdigest()
     root = ET.fromstring(XML)
-    clip_edits.set_custom_lut(root, [TALK_1, TALK_2], f"{md5}:look")
-    clip_edits.set_custom_lut(root, [CLONE], "c" * 32 + ":look")
+    clip_edits.set_custom_lut(root, [TALK_1, TALK_2], f"{hashlib.md5(CUBE.encode()).hexdigest()}:look")
     project = tmp_path / "input.fcpxml"
     project.write_text(ET.tostring(root, encoding="unicode"))
     monkeypatch.setattr(server, "READ_ROOTS", [str(tmp_path)])
     out = tmp_path / "fixed.fcpxml"
     text = await call("edit", "set_custom_lut", {"filepath": str(project), "clip_paths": [TALK_1, TALK_2],
                                                  "lut_path": str(lut), "output_path": str(out)})
-    assert '"id_source": "final_cut"' in text, text
+    assert '"id_source": "file_name"' in text, text
     ids = {custom_lut.lut_reference_from_param(p.get("value")) for p in ET.parse(out).getroot().iter("param") if p.get("key") == "3"}
-    assert ids == {"c" * 32 + ":look"}
+    assert ids == {f"{custom_lut.fcp_lut_id('look.cube')}:look"}
 
 
 async def test_set_custom_lut_takes_an_explicit_id(tmp_path, monkeypatch):

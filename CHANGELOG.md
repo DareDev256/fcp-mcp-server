@@ -180,13 +180,16 @@ New operations only: no existing call returns anything different.
   Custom LUT's chosen file as a Motion-encoded reference inside its `LUT` param, so a hand-written one
   imports as "Missing Custom LUT". Apply the LUT to one clip in Final Cut, export, and copy it to the rest.
 - **`edit.set_custom_lut`**: Final Cut's built-in Custom LUT effect on clips by `clip_path`, from a `.cube`.
-  The LUT param is Motion's encoding of an archived `"<md5>:<name>"` (8-byte length, `*`, binary plist,
-  base64 over `*-0-9A-Za-z`). The encoder reproduces a Final Cut 12 export byte for byte. The id is Final
-  Cut's own, not the MD5 of the file: on Final Cut 12, a `.cube` whose MD5 is `97f8b346…` was registered as
-  `c8adacad…`. So the action reuses the id Final Cut already wrote for a LUT of the same name in the
-  timeline, or takes `lut_id`. Otherwise it writes the file's MD5 as a placeholder, which shows Offline
-  until the LUT is chosen once in Final Cut; export, run again, and every clip gets Final Cut's id. Replaces
-  an existing Custom LUT instead of stacking.
+  The LUT param is Motion's encoding of an archived `"<id>:<name>"` (8-byte length, `*`, binary plist,
+  base64 over `*-0-9A-Za-z`). The encoder reproduces a Final Cut 12 export byte for byte. The id is the one
+  Final Cut computes, and it comes from the file name alone: the MD5 of the name (`look.cube`, extension and case
+  as on disk) in UTF-16LE, written as four little-endian 32-bit words (`custom_lut.fcp_lut_id`; Final Cut's LUT
+  repository keys a LUT by `PCMD5HashWithNSString` of its path in the repository folder, where a chosen LUT is
+  copied under its own name). It matches three ids Final Cut wrote, one of them a non-ASCII name. So no export
+  round trip is needed: a timeline written here names every LUT the way Final Cut does. Final Cut still has to
+  hold the file, inside its sandbox, so a `.cube` it never loaded shows Offline until it is chosen once in any
+  clip's Custom LUT; after that it resolves in every timeline. `lut_id` overrides the id. Replaces an existing
+  Custom LUT instead of stacking.
 
 ## [0.37.2] - 2026-12-03
 
