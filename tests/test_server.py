@@ -461,6 +461,32 @@ class TestHandleListKeywords:
         assert "clips)" in text
 
 
+def _edl_rows(text):
+    """Each event as [source in, source out, record in, record out]."""
+    return [line.split()[4:] for line in text.splitlines() if line[:3].isdigit()]
+
+
+def _smpte_frames(label, nominal):
+    h, m, s, f = (int(part) for part in label.split(":"))
+    return ((h * 60 + m) * 60 + s) * nominal + f
+
+
+# frameDuration of the sequence, its nominal rate, then the first clip's start
+# and duration, and the source range its EDL row must name.
+EDL_RATES = [
+    pytest.param("1001/24000s", 24, "86570484/24000s", "49049/24000s",
+                 ["01:00:03:12", "01:00:05:13"], id="23.976-hour-one"),
+    pytest.param("1001/30000s", 30, "108108000/30000s", "61061/30000s",
+                 ["01:00:00:00", "01:00:02:01"], id="29.97-hour-one"),
+    # 29.97 drop-frame media in a 30p sequence: the start is between two
+    # sequence frames, and the range must not gain or lose one for it.
+    pytest.param("1/30s", 30, "107999892/30000s", "61/30s",
+                 ["00:59:59:29", "01:00:02:00"], id="start-between-frames"),
+    pytest.param("1/24s", 24, "601/60s", "49/24s",
+                 ["00:00:10:00", "00:00:12:01"], id="60p-media-in-24p"),
+]
+
+
 class TestHandleExportEdl:
     async def test_edl_format(self):
         result = await handle_export_edl({"filepath": SAMPLE})
@@ -468,6 +494,61 @@ class TestHandleExportEdl:
         assert "TITLE:" in text
         assert "FROM CLIP NAME:" in text
         assert "```edl" in text
+
+    async def test_source_out_is_source_in_plus_the_clip_length(self):
+        """The second timecode of a row is on the SOURCE clock. It was the
+        record out, so a clip from 10s of its file ran 10:00 to 03:00."""
+        rows = _edl_rows((await handle_export_edl({"filepath": SAMPLE}))[0].text)
+        assert [row[:2] for row in rows] == [
+            ["00:00:10:00", "00:00:13:00"],
+            ["00:00:05:00", "00:00:07:00"],
+            ["00:00:45:00", "00:00:49:00"],
+            ["00:00:00:00", "00:00:00:06"],
+            ["00:00:10:00", "00:00:15:00"],
+            ["00:02:00:00", "00:02:30:00"],
+            ["00:00:30:00", "00:00:31:12"],
+            ["00:00:45:00", "00:00:46:00"],
+            ["00:03:20:00", "00:03:27:00"],
+        ]
+
+    @pytest.mark.parametrize("frame,nominal,start,duration,source", EDL_RATES)
+    async def test_source_and_record_ranges_are_the_same_frames(
+        self, tmp_path, frame, nominal, start, duration, source
+    ):
+        """On the storyline and on a lane, at every rate, to the frame."""
+        path = tmp_path / "cut.fcpxml"
+        path.write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.11"><resources>
+<format id="r1" frameDuration="{frame}" width="1920" height="1080"/>
+<asset id="r2" name="A" src="file:///Media/A.mov" start="0s" duration="9000s" hasVideo="1" format="r1"/>
+</resources><library><event name="E"><project name="P"><sequence format="r1"><spine>
+<asset-clip ref="r2" name="one" offset="0s" start="{start}" duration="{duration}"/>
+<asset-clip ref="r2" name="two" offset="{duration}" start="{start}" duration="{duration}">
+<asset-clip ref="r2" name="over" lane="1" offset="{start}" start="{start}" duration="{duration}"/>
+</asset-clip>
+</spine></sequence></project></event></library></fcpxml>''')
+        rows = _edl_rows((await handle_export_edl({"filepath": str(path)}))[0].text)
+        assert [row[:2] for row in rows] == [source] * 3
+        for row in rows:
+            a, b, c, d = (_smpte_frames(label, nominal) for label in row)
+            assert b - a == d - c
+
+    async def test_a_retimed_row_says_its_source_range_is_not_exact(self, tmp_path):
+        """At 200% the clip plays twice the source its length names, and the
+        row has no way to say so but a comment. Other rows carry none."""
+        xml = Path(SAMPLE).read_text()
+        plain = 'start="45s" duration="24/24s" format="r1"/>'
+        assert xml.count(plain) == 1
+        path = tmp_path / "retimed.fcpxml"
+        path.write_text(xml.replace(plain, plain[:-2] + (
+            '><timeMap><timept time="0s" value="0s" interp="linear"/>'
+            '<timept time="60s" value="120s" interp="linear"/></timeMap></asset-clip>')))
+        text = (await handle_export_edl({"filepath": str(path)}))[0].text
+        event = next(e for e in text.split("\n\n") if e.startswith("008 "))
+        assert event.endswith("* RETIMED CLIP: SOURCE RANGE NOT EXACT")
+        assert text.count("RETIMED") == 1
+        assert "RETIMED" not in (await handle_export_edl({"filepath": SAMPLE}))[0].text
 
 
 class TestHandleExportCsv:
