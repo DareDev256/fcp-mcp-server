@@ -2583,8 +2583,13 @@ async def handle_export_edl(arguments: dict) -> Sequence[TextContent]:
     project, tl = _require_timeline(arguments["filepath"])
     edl = f"TITLE: {tl.name}\nFCM: NON-DROP FRAME\n\n"
     for i, c in enumerate(sorted(tl.media_clips(), key=lambda c: c.start.seconds), 1):
-        edl += f"{i:03d}  AX       V     C        {format_timecode(c.source_start)} {format_timecode(c.end)} {format_timecode(c.start)} {format_timecode(c.end)}\n"
-        edl += f"* FROM CLIP NAME: {c.name}\n\n"
+        # Added in frames, so the source range is as long as the record range.
+        source_out = Timecode(c.source_start.frames + c.duration.frames, c.source_start.frame_rate)
+        edl += f"{i:03d}  AX       V     C        {format_timecode(c.source_start)} {format_timecode(source_out)} {format_timecode(c.start)} {format_timecode(c.end)}\n"
+        edl += f"* FROM CLIP NAME: {c.name}\n"
+        if c.retimed:
+            edl += "* RETIMED CLIP: SOURCE RANGE NOT EXACT\n"
+        edl += "\n"
     return _text_result(f"```edl\n{edl}```")
 
 

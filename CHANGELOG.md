@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`export_edl` writes each clip's own source out point**, for anyone who conforms from the EDL. The second
+  timecode of a row was the timeline out: a 3 s clip from 10 s of its file read `00:00:10:00 00:00:03:00`, and now
+  reads `00:00:10:00 00:00:13:00`. The other three timecodes do not change. A retimed clip (a `<timeMap>`) is
+  listed at normal speed, as in the FCP7 XML export, and its row now says so in a comment:
+  `* RETIMED CLIP: SOURCE RANGE NOT EXACT`.
+
 ## [0.40.0] - 2026-12-09
 
 Minor release: two new operations, nothing existing changes its output. 111 operations in the same 15 groups.
