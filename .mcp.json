@@ -2,7 +2,7 @@
   "mcpServers": {
     "fcp": {
       "command": "uvx",
-      "args": ["fcp-mcp-server==0.40.0"]
+      "args": ["fcp-mcp-server==0.41.0"]
     }
   }
 }

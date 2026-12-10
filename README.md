@@ -98,6 +98,12 @@ operation is its `action` (`find.find_footage` is the `find` tool with `"action"
 
 More prompts, and the chain of calls behind each one: [docs/TOOLS.md](docs/TOOLS.md#prompt-cookbook).
 
+## New in 0.41.0
+
+Two fixes from contributors. A fresh `[transcribe]` install transcribes again (PyAV 19 had broken it), thanks to
+[@scottdsauer](https://github.com/scottdsauer). `export_edl` now writes each clip's own source out point, thanks to
+[@agerescue](https://github.com/agerescue). Details in [CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.40.0
 
 ### find_footage: what is on a drive

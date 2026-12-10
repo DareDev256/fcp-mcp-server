@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-10
+
+Minor release: two fixes, both change what an existing operation returns. A fresh `[transcribe]` install
+transcribes again, and `export_edl` writes the correct source out point.
+
 ### Fixed
 - **Transcription works on a fresh install again, and says why when it does not.** faster-whisper 1.2.1 calls
   `av.open(metadata_errors=...)`, which PyAV 19 removed, so `uvx --from "fcp-mcp-server[transcribe]"` installed
