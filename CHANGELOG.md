@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Transcription works on a fresh install again, and says why when it does not.** faster-whisper 1.2.1 calls
+  `av.open(metadata_errors=...)`, which PyAV 19 removed, so `uvx --from "fcp-mcp-server[transcribe]"` installed
+  cleanly and then every clip of `transcribe_media`, `remove_filler_words`, `edit_by_transcript` and
+  `transcript_pack` read "untranscribable (faster-whisper not installed or media unreadable)" with the install hint,
+  although faster-whisper was installed (SYSTRAN/faster-whisper#1738, fixed upstream, unreleased in 1.2.1). The
+  `[transcribe]` extra now requires `av<19` (Python 3.10 resolves av 17.1.0, 3.11+ av 18.1.1). For editors mid-cut:
+  the skipped-clip reason now names what happened, `faster-whisper is not installed` or `faster-whisper failed:
+  <exception>` (one line, 300 characters at most), and the install hint is printed only when it is missing; a reply
+  that used to read the generic reason can now read the real one. `transcribe()` still returns None on failure;
+  `fcpxml.transcribe.failure_reason(path)` says why. CI's extras job decodes a generated WAV through
+  faster-whisper's own reader (no model download), because importing is not decoding.
+  Found running the server against Final Cut Pro 13.0 (Scott Sauer, @scottdsauer).
+
 ## [0.40.0] - 2026-12-09
 
 Minor release: two new operations, nothing existing changes its output. 111 operations in the same 15 groups.

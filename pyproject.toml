@@ -58,6 +58,12 @@ intelligence = [
 ]
 transcribe = [
     "faster-whisper>=1.0.0",
+    # faster-whisper 1.2.1 calls av.open(metadata_errors=...), which PyAV 19
+    # removed, so every fresh install decoded no audio at all and each clip
+    # read "untranscribable" (SYSTRAN/faster-whisper#1738; fixed upstream but
+    # unreleased as of 1.2.1). Lift this once a faster-whisper release that
+    # decodes with PyAV 19 is the floor above.
+    "av<19",
 ]
 scenes = [
     # NOT scenedetect[opencv]: PySceneDetect 0.7 has no `opencv` extra (it

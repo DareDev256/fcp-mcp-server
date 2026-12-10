@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
@@ -275,6 +275,30 @@ def _map_scribe(payload: dict, file_path: Path) -> dict:
     }
 
 
+# Why the last local transcription of a file returned None, keyed by resolved
+# path. transcribe() keeps returning None on failure (callers and tests rely
+# on that); this lets a caller say WHY instead of guessing "not installed".
+NOT_INSTALLED = "faster-whisper is not installed"
+_FAILURE_MAX_CHARS = 300
+_LAST_FAILURE: Dict[str, str] = {}
+
+
+def _record_failure(key: str, reason: str) -> None:
+    reason = " ".join(reason.split())
+    if len(reason) > _FAILURE_MAX_CHARS:
+        reason = reason[: _FAILURE_MAX_CHARS - 1] + "…"
+    _LAST_FAILURE[key] = reason
+
+
+def failure_reason(path: str) -> Optional[str]:
+    """Why the last local transcription of *path* failed, or None if it did
+    not fail (or was never tried, or a test replaced transcribe())."""
+    try:
+        return _LAST_FAILURE.get(str(Path(path).resolve()))
+    except OSError:
+        return None
+
+
 def transcribe(
     path: str, model_size: str = "base", language: Optional[str] = None,
     backend: str = "local",
@@ -304,10 +328,12 @@ def transcribe(
         return None
     if backend == "elevenlabs":
         return _transcribe_scribe(file_path, language)
+    key = str(file_path.resolve())
     try:
         from faster_whisper import WhisperModel
     except ImportError:
         logger.info("faster-whisper not installed; transcription unavailable")
+        _record_failure(key, NOT_INSTALLED)
         return None
     try:
         model = WhisperModel(model_size, compute_type="int8")
@@ -324,9 +350,11 @@ def transcribe(
                 words.append(
                     {"word": w.word.strip(), "start": float(w.start), "end": float(w.end)}
                 )
-    except Exception:
-        logger.warning("whisper transcription failed for %s", file_path)
+    except Exception as exc:  # noqa: BLE001 - any decode/model failure is reported, not raised
+        logger.warning("whisper transcription failed for %s", file_path, exc_info=True)
+        _record_failure(key, f"faster-whisper failed: {type(exc).__name__}: {exc}")
         return None
+    _LAST_FAILURE.pop(key, None)
     return {
         "language": info.language,
         "duration": float(info.duration),
