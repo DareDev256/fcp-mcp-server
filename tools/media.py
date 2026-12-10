@@ -39,6 +39,7 @@ from fcpxml.transcribe import (
     DEFAULT_FILLERS,
     SCRIBE_KEY_ENV,
     SCRIBE_MODEL,
+    failure_reason,
     find_filler_spans,
     find_phrase_spans,
     invert_ranges,
@@ -322,6 +323,13 @@ _EGRESS_NOTE = (
     "speakers and audio events. The local backend never does this.\n"
 )
 
+def _needs_install_hint(skipped) -> bool:
+    """The install hint only helps when faster-whisper is missing. A clip it
+    failed to decode (a broken dependency, unreadable media) names the real
+    error instead, and "install the extra" would send the editor the wrong way."""
+    return any("faster-whisper" in reason and "not installed" in reason for _, reason in skipped)
+
+
 _TRANSCRIBE_INSTALL_HINT = (
     "\n\nInstall the optional transcription extra:\n\n"
     "    pip install 'fcp-mcp-server[transcribe]'\n\n"
@@ -379,6 +387,9 @@ def _load_or_transcribe(
             if not os.environ.get(SCRIBE_KEY_ENV, "").strip():
                 return None, f"elevenlabs backend needs {SCRIBE_KEY_ENV} set in the server's environment"
             return None, "untranscribable (api.elevenlabs.io request failed or media unreadable)"
+        reason = failure_reason(media_path)
+        if reason:
+            return None, f"untranscribable ({reason})"
         return None, "untranscribable (faster-whisper not installed or media unreadable)"
     out_path = srv._validate_output_path(str(json_path), anchor_dir=str(Path(media_path).parent))
     with open(out_path, "w") as f:
@@ -472,7 +483,7 @@ def _transcript_cut_report(title, summary_lines, cuts_made, skipped, output_path
             text += "\n\n## Skipped Clips\n" + srv._markdown_table(
                 ["Clip", "Reason"], [[name, reason] for name, reason in skipped]
             )
-        if any("faster-whisper" in reason for _, reason in skipped):
+        if _needs_install_hint(skipped):
             text += _TRANSCRIBE_INSTALL_HINT
         return srv._text_result(text)
     total_removed = sum(seconds for _, _, seconds in cuts_made)
@@ -567,7 +578,7 @@ async def handle_transcribe_media(arguments: dict) -> Sequence[TextContent]:
         result += "\n## Skipped Clips\n" + srv._markdown_table(
             ["Clip", "Reason"], [[name, reason] for name, reason in skipped]
         ) + "\n"
-    if not rows and any("faster-whisper" in reason for _, reason in skipped):
+    if not rows and _needs_install_hint(skipped):
         result += _TRANSCRIBE_INSTALL_HINT
     return srv._text_result(result)
 
@@ -684,7 +695,7 @@ async def handle_transcript_pack(arguments: dict) -> Sequence[TextContent]:
         result += "\n## Skipped Clips\n" + srv._markdown_table(
             ["Clip", "Reason"], [[name, reason] for name, reason in skipped]
         ) + "\n"
-    if not sources and any("faster-whisper" in reason for _, reason in skipped):
+    if not sources and _needs_install_hint(skipped):
         result += _TRANSCRIBE_INSTALL_HINT
     return srv._text_result(result)
 

@@ -111,6 +111,23 @@ jobs:
           print('scenedetect', scenedetect.__version__)
           "
 
+      # Importing is not decoding. faster-whisper 1.2.1 imported fine against
+      # PyAV 19 and then failed on every file (av.open lost metadata_errors,
+      # SYSTRAN/faster-whisper#1738), so each clip read "untranscribable". Decode
+      # a generated WAV through faster-whisper's own reader: no model download.
+      - name: The transcribe extra must decode audio
+        run: |
+          python -c "
+          import math, struct, wave, av
+          from faster_whisper.audio import decode_audio
+          with wave.open('/tmp/tone.wav', 'wb') as w:
+              w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+              w.writeframes(b''.join(struct.pack('<h', int(8000 * math.sin(i / 8))) for i in range(16000)))
+          audio = decode_audio('/tmp/tone.wav')
+          assert len(audio) > 15000, len(audio)
+          print('av', av.__version__, 'decoded', len(audio), 'samples')
+          "
+
       - name: Run tests with every installable extra present
         run: pytest tests/ -q
 
