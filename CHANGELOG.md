@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **`insert_clip` respects the spine's starting offset.** Inserting at the start keeps the sequence duration
+  and rippled offsets correct for timecoded spines and for clips with an implicit zero offset.
+- **`reformat_timeline` resizes every project's sequence format.** Compound and source formats with distinct
+  IDs retain their original dimensions.
 - **`insert_clip` keeps the sequence in step with the spine.** The check for a tight sequence ran after the new
   clip was in the spine, so the sequence kept its old length and a later ripple (a speed change) refused a sequence
   shorter than its clips. A tight sequence now stays tight, and one with a run-out (Final Cut's own exports often

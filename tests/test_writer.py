@@ -111,6 +111,40 @@ LIBRARY_CLIPS_ONLY = """<?xml version="1.0" encoding="UTF-8"?>
 </fcpxml>"""
 
 
+@pytest.mark.parametrize(
+    ('offset', 'tc_start', 'inserted_offset', 'rippled_offset'),
+    [
+        (None, '0s', '0s', '1s'),
+        ('3600s', '3600s', '3600s', '3601s'),
+        ('3600s', '0s', '3600s', '3601s'),
+    ],
+    ids=['implicit-offset', 'timecoded', 'timecoded-spine-with-zero-tcstart'],
+)
+def test_insert_clip_at_start_preserves_spine_origin_and_run_out(
+    tmp_path, offset, tc_start, inserted_offset, rippled_offset
+):
+    offset_attr = f' offset="{offset}"' if offset is not None else ''
+    path = tmp_path / 'project.fcpxml'
+    path.write_text(LIBRARY_CLIPS_ONLY.replace(
+        '<asset-clip ref="r2" name="Take" duration="150/30s" format="r1"/>',
+        f'''<project name="P">
+            <sequence format="r1" duration="302/30s" tcStart="{tc_start}" tcFormat="NDF">
+                <spine><asset-clip ref="r2" name="Take"{offset_attr} duration="10s" start="0s"/></spine>
+            </sequence>
+        </project>''',
+    ))
+    modifier = FCPXMLModifier(str(path))
+
+    modifier.insert_clip(asset_id='r2', position='start', duration='1s')
+
+    sequence = modifier.root.find('.//project/sequence')
+    offsets = [modifier._parse_time(clip.get('offset')) for clip in sequence.find('spine')]
+    assert (sequence.get('duration'), offsets) == (
+        '332/30s',
+        [modifier._parse_time(inserted_offset), modifier._parse_time(rippled_offset)],
+    )
+
+
 def test_trim_without_ripple_on_library_clips_only(tmp_path):
     """A file with no project (event clips only) has no spine; trimming without a ripple still works."""
     path = tmp_path / "library.fcpxml"
