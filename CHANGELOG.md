@@ -4,6 +4,10 @@
 
 ### Fixed
 - FCPXML parsing uses the original media path when a proxy is listed first, so editors' previews and exports can reference the original footage.
+- **`insert_clip` respects the spine's starting offset.** Inserting at the start keeps the sequence duration
+  and rippled offsets correct for timecoded spines and for clips with an implicit zero offset.
+- **`reformat_timeline` resizes every project's sequence format.** Compound and source formats with distinct
+  IDs retain their original dimensions.
 
 ### Tests
 - **The 59.94p contact sheet is read back off its pixels, desktop and phone.** A second clip must print its start
