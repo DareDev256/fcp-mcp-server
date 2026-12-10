@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`insert_clip` keeps the sequence in step with the spine.** The check for a tight sequence ran after the new
+  clip was in the spine, so the sequence kept its old length and a later ripple (a speed change) refused a sequence
+  shorter than its clips. A tight sequence now stays tight, and one with a run-out (Final Cut's own exports often
+  declare a frame or two past the spine) grows by the clip and keeps it.
+- **`trim_clip` moves the end of a tight sequence** when the last clip is lengthened or shortened with `ripple`,
+  and clips pushed past a sequence with a run-out grow it and keep the run-out. With `ripple=false` it works again
+  on a file of library clips only, which has no spine.
+- **`reformat_timeline` names the format the way Final Cut does** and resizes the project's own format. A size
+  Final Cut enumerates gets its name (`FFVideoFormat1080p2997`, `FFVideoFormat3840x2160p2997`), with the rate read
+  by value, so Final Cut's `100/3000s` names it like `1/30s`; any other size gets no name, as Final Cut writes a
+  custom size. `FFVideoFormat3840x2160` used to import with "Encountered an unexpected value (format=...)". The
+  sequence is the project's (`.//project/sequence`): a compound clip's sequence in `<resources>` with its own
+  format used to be resized instead, while the tool reported the project resized. A source's own format is left
+  alone.
+- **`set_custom_lut` computes Final Cut's LUT id from the file name.** The id is the MD5 of the file name as it
+  is on disk (`look.cube`, extension and case included) in UTF-16LE, written as four little-endian 32-bit words
+  (`custom_lut.fcp_lut_id`); it matches three ids Final Cut wrote, one of them a non-ASCII name. No export round
+  trip is needed any more. Final Cut still has to hold the file: a `.cube` it never loaded shows Offline until it
+  is chosen once in any clip's Custom LUT, and then resolves in every timeline. `lut_id` still overrides it, and
+  the reply's `id_source` is `file_name` or `given`.
+
 ## [0.41.0] - 2026-12-10
 
 Minor release: two fixes, both change what an existing operation returns. A fresh `[transcribe]` install
