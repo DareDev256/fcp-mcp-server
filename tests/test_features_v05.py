@@ -636,15 +636,18 @@ class TestReformat:
         assert FCPXMLModifier._video_format_name(1920, 1080, "1/23s") is None
         assert FCPXMLModifier._video_format_name(1080, 1920, "1/30s") is None
 
-    def test_reformat_resizes_the_project_not_a_compound_clip(self):
-        """A compound clip's <sequence> in <resources> comes first in the file. With its own
-        format, './/sequence' resized that one and left the project's."""
+    def test_reformat_resizes_all_project_formats(self, tmp_path):
         xml = '''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
 <fcpxml version="1.11">
     <resources>
         <format id="r1" name="FFVideoFormat1080p30" frameDuration="1/30s" width="1920" height="1080"/>
+        <format id="r2" name="FFVideoFormat1080p24" frameDuration="1/24s" width="1920" height="1080"/>
+        <format id="r3" name="FFVideoFormat720p24" frameDuration="1/24s" width="1280" height="720"/>
         <format id="r9" name="FFVideoFormat720p30" frameDuration="1/30s" width="1280" height="720"/>
+        <asset id="r4" name="Take" start="0s" duration="1s" hasVideo="1" format="r3">
+            <media-rep kind="original-media" src="file:///tmp/take.mov"/>
+        </asset>
         <media id="r5" name="Compound">
             <sequence format="r9" duration="30/30s" tcStart="0s">
                 <spine><gap name="Gap" offset="0s" duration="30/30s" start="0s"/></spine>
@@ -658,23 +661,30 @@ class TestReformat:
                     <spine><ref-clip ref="r5" name="Compound" offset="0s" duration="30/30s"/></spine>
                 </sequence>
             </project>
+            <project name="Second">
+                <sequence format="r2" duration="1s" tcStart="0s">
+                    <spine><asset-clip ref="r4" name="Take" offset="0s" duration="1s" start="0s"/></spine>
+                </sequence>
+            </project>
         </event>
     </library>
 </fcpxml>'''
-        path = _write_temp_fcpxml(xml)
-        out = path.replace('.fcpxml', '_reformat.fcpxml')
-        try:
-            modifier = FCPXMLModifier(path)
-            modifier.reformat_resolution(3840, 2160)
-            modifier.save(out)
-            formats = {f.get('id'): f for f in ET.parse(out).iter('format')}
-            assert (formats['r1'].get('width'), formats['r1'].get('height')) == ('3840', '2160')
-            assert formats['r1'].get('name') == 'FFVideoFormat3840x2160p30'
-            assert (formats['r9'].get('width'), formats['r9'].get('height')) == ('1280', '720')
-        finally:
-            for f in (path, out):
-                if os.path.exists(f):
-                    os.unlink(f)
+        path = tmp_path / 'projects.fcpxml'
+        path.write_text(xml)
+        modifier = FCPXMLModifier(str(path))
+        original = {fmt.get('id'): dict(fmt.attrib) for fmt in modifier.root.iter('format')}
+
+        modifier.reformat_resolution(3840, 2160)
+        out = modifier.save(str(tmp_path / 'reformatted.fcpxml'))
+
+        formats = {fmt.get('id'): fmt.attrib for fmt in ET.parse(out).iter('format')}
+        for format_id, rate in (('r1', '30'), ('r2', '24')):
+            assert formats[format_id] == {
+                **original[format_id], 'width': '3840', 'height': '2160',
+                'name': f'FFVideoFormat3840x2160p{rate}',
+            }
+        for format_id in ('r3', 'r9'):
+            assert formats[format_id] == original[format_id]
 
     def test_social_formats_dict(self):
         formats = FCPXMLModifier.SOCIAL_FORMATS
