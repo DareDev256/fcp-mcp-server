@@ -2394,10 +2394,10 @@ def _shortest_on_screen(tl) -> str:
     if not shown:
         return "nothing on screen"
     frames, i, a, layers = min(shown, key=lambda r: (r[0], r[1]))
-    nominal = max(1, int(round(tl.frame_rate)))
+    clock = f" on the {_fg.FPS} fps proxy" if tl.frame_rate != _fg.FPS else ""
     flash = frames < 6 and 0 < i < len(runs) - 1
-    return (f"{frames}f ({_pf.picture_name(layers)}"
-            f"{', flash at ' + _pf.frames_timecode(a, nominal) if flash else ''})")
+    return (f"{frames}f{clock} ({_pf.picture_name(layers)}"
+            f"{', flash at ' + _pf.frames_timecode(a, _fg.FPS) if flash else ''})")
 
 
 def _cuts_per_minute(tl) -> float:

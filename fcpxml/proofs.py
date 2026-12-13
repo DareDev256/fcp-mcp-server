@@ -53,7 +53,7 @@ from typing import Optional
 
 from . import filtergraph as fg
 from . import raster as rs
-from .rational import nominal_fps, rational_fps
+from .rational import nominal_fps, rational_fps, to_frames
 from .words import plural
 
 GROUND, PANEL = rs.colour("ground"), rs.colour("panel")
@@ -256,14 +256,20 @@ def record_order(graph) -> list:
     return sorted(video_segments(graph), key=lambda s: (frame_of(s.tl_in), s.lane != 0, s.lane))
 
 
-def sheet_cells(graph) -> list:
-    """Every video clip of a compiled timeline as a cell, in record order,
-    with the transition that leads into each spine cell."""
+def sheet_cells(graph, fps=fg.FPS) -> list:
+    """Every video clip as a cell, with record labels on the sequence clock.
+
+    Proxy-derived annotations still use the render clock and are marked when
+    it differs from the sequence clock.
+    """
+    rate = rational_fps(fps)
+    frame_duration = 1 / rate
+    proxy_label = " proxy" if rate != fg.FPS else ""
     spine = [s for s in graph.segments if s.lane == 0]
     into = {}
     for t in graph.transitions:
         if t.boundary + 1 < len(spine):
-            into[id(spine[t.boundary + 1])] = (length_label(t.end - t.start), id(spine[t.boundary]))
+            into[id(spine[t.boundary + 1])] = (length_label(t.end - t.start) + proxy_label, id(spine[t.boundary]))
     # numbered over EVERY clip (audio ones too) in record order, so a cell's
     # number is the text timeline's event number; only pictures get a cell
     every = sorted([s for s in graph.segments if s.kind == "clip"],
@@ -275,17 +281,17 @@ def sheet_cells(graph) -> list:
     # line saying so
     flashed, notes = {}, {}
     runs = picture_runs(graph)
-    nominal = nominal_fps(24)
+    nominal = fg.FPS
     for i, (fa, fb, layers) in enumerate(runs):
         if fb - fa < 6 and layers and 0 < i < len(runs) - 1:
             top = layers[0]
             src = int((top.src_in + Fraction(fa, fg.FPS) - top.tl_in) * nominal + Fraction(1, 2))
-            flashed.setdefault(id(top), (f"flash {length_label(fb - fa)} {frames_timecode(fa, nominal)}",
-                                         f"src {frames_timecode(src, nominal)}"))
+            flashed.setdefault(id(top), (f"flash {length_label(fb - fa)}{proxy_label} {frames_timecode(fa, nominal)}",
+                                         f"src {frames_timecode(src, nominal)}{proxy_label}"))
             before = runs[i - 1][2][0] if runs[i - 1][2] else None
             after = runs[i + 1][2][0] if runs[i + 1][2] else None
             if before is not None and before is not top and after is not None and id(after) in index:
-                notes.setdefault(id(before), []).append(f"ends {length_label(fb - fa)} before #{index[id(after)]}")
+                notes.setdefault(id(before), []).append(f"ends {length_label(fb - fa)}{proxy_label} before #{index[id(after)]}")
     # frames shown twice (diagnose's Duplicate frames WARN), on both cards
     pictures = [s for s in order if s.source and not s.missing]
     for a_i, a in enumerate(pictures):
@@ -296,8 +302,8 @@ def sheet_cells(graph) -> list:
             fb_in, fb_out = (int(v * nominal + Fraction(1, 2)) for v in (b.src_in, b.src_out))
             shared = min(fa_out, fb_out) - max(fa_in, fb_in)
             if shared > 0:
-                notes.setdefault(id(a), []).append(f"dup {length_label(shared)} with #{index[id(b)]}")
-                notes.setdefault(id(b), []).append(f"dup {length_label(shared)} with #{index[id(a)]}")
+                notes.setdefault(id(a), []).append(f"dup {length_label(shared)}{proxy_label} with #{index[id(b)]}")
+                notes.setdefault(id(b), []).append(f"dup {length_label(shared)}{proxy_label} with #{index[id(a)]}")
     cells = []
     for s in order:
         n = index[id(s)]
@@ -306,7 +312,9 @@ def sheet_cells(graph) -> list:
         if s.lane:
             under = next((h for h in spine if h.kind == "clip" and frame_of(h.tl_in) <= frame_of(s.tl_in) < frame_of(h.tl_out)), None)
             host = index.get(id(under), 0) if under is not None else 0
-        cells.append(Cell(n, s.label, s.lane, frame_of(s.tl_in), frame_of(s.tl_out) - frame_of(s.tl_in),
+        start = to_frames(s.tl_in, frame_duration)
+        length = to_frames(s.tl_out, frame_duration) - start
+        cells.append(Cell(n, s.label, s.lane, start, length,
                           s.source, s.src_in, s.src_out, s.file_time(s.duration / 2), s.missing,
                           label, index.get(outgoing, 0), host, flashed.get(id(s), ()),
                           tuple(notes.get(id(s), ()))))
@@ -394,7 +402,7 @@ def contact_sheet(timeline, graph, out_dir: Path, *, layout: str = "desktop", fi
     title = rs.face(32, 1) if lay.scale == 1 else rs.face(24, lay.scale)
     fps = getattr(timeline, "frame_rate", 24) or 24
     nominal = nominal_fps(fps)
-    cells = sheet_cells(graph)
+    cells = sheet_cells(graph, fps)
     inner = lay.width - 2 * lay.margin
     cell_w = (inner - (lay.columns - 1) * lay.gutter) // lay.columns
     # even, so every text row of the phone page (drawn at 2x) sits on the
@@ -405,7 +413,7 @@ def contact_sheet(timeline, graph, out_dir: Path, *, layout: str = "desktop", fi
     row_h = cell_h + band + lay.gutter
 
     project = str(getattr(timeline, "name", "") or "timeline")
-    meta = [frames_timecode(graph.total_frames, nominal),
+    meta = [timecode(graph.total, fps),
             f"{float(rational_fps(fps)):.3f}".rstrip("0").rstrip(".") + " fps",
             counts_label(timeline), f"sha256 {short_hash(filepath)}",
             today or datetime.date.today().isoformat()]

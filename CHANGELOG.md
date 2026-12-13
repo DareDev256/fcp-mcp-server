@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+- **Preview-sheet timecodes use the sequence clock.** Clip starts, clip lengths, and the header duration
+  now match the FCPXML at rates like 59.94 fps. The preview still renders at 24 fps; proxy-only annotations
+  and the shortest visible picture measurement are labeled accordingly when the clocks differ. This changes
+  the two reports’ displayed output and is intended for the next minor release.
+
 ### Fixed
 - **`insert_clip` keeps the sequence in step with the spine.** The check for a tight sequence ran after the new
   clip was in the spine, so the sequence kept its old length and a later ripple (a speed change) refused a sequence
