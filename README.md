@@ -98,6 +98,12 @@ operation is its `action` (`find.find_footage` is the `find` tool with `"action"
 
 More prompts, and the chain of calls behind each one: [docs/TOOLS.md](docs/TOOLS.md#prompt-cookbook).
 
+## New in 0.41.1
+
+Frame counts and timecodes on timelines that are not 24 fps: a 13-second 59.94p clip now reads `780f` and
+`00:00:13:00`, not `312f`. Reported by [@TheRAHA27](https://github.com/TheRAHA27). Details in
+[CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.41.0
 
 Two fixes from contributors. A fresh `[transcribe]` install transcribes again (PyAV 19 had broken it), thanks to

@@ -2,7 +2,15 @@
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-14
+
 ### Fixed
+- **`preview_sheet` and `analyze_timeline` count the timeline's own frames.** A 59.94p clip lasting 13.013 s
+  now reads `780f` and `00:00:13:00`. The render proxy still runs at 24 fps. `preview_check` and
+  `preview_frame` read the source's frame rate, so a sample at 0.833 s in that clip reads `00:00:00:50`.
+  The same rule now covers `preview_timeline`, the proxy burn-in, transition lengths, flash findings in
+  `validate_timeline` and `view`, and the `detect_scenes` before/after pictures. Any timeline not at 24 fps
+  was affected. Reported by @TheRAHA27 (#80).
 - **`insert_clip` keeps the sequence in step with the spine.** The check for a tight sequence ran after the new
   clip was in the spine, so the sequence kept its old length and a later ripple (a speed change) refused a sequence
   shorter than its clips. A tight sequence now stays tight, and one with a run-out (Final Cut's own exports often

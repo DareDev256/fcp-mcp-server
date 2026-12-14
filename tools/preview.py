@@ -251,7 +251,9 @@ async def handle_preview_sheet(args: dict):
     cells = sheet["cells"]
     fps = getattr(timeline, "frame_rate", 24) or 24
     lines = [f"Contact sheet ({layout}): {proofs.counts_label(timeline)} on {plural(len(sheet['pages']), 'page')}, "
-             f"{plural(sheet['per_page'], 'cell')} a page."]
+             f"{plural(sheet['per_page'], 'cell')} a page.",
+             f"Duration: {proofs.timecode(graph.total, fps)} · "
+             f"{proofs.length_label(proofs.frame_number(graph.total, fps))}"]
     lines += [f"Page {i + 1}: {p}" for i, p in enumerate(sheet["pages"])]
     nominal = proofs.nominal_fps(fps)
     lines.append("Clips: " + "; ".join(
@@ -265,9 +267,9 @@ async def handle_preview_sheet(args: dict):
     return _with_images("\n".join(lines), sheet["rasters"][:IMAGE_BLOCKS_MAX])
 
 
-def _source_fps(source: str):
-    info = render.probe_source(source) if Path(source).is_file() else None
-    return getattr(info, "fps", None) or 24
+def _source_fps(source: str) -> Fraction:
+    info = render.probe_source(source)
+    return info.fps if info and info.fps else Fraction(24)
 
 
 async def handle_preview_frame(args: dict):
@@ -280,14 +282,8 @@ async def handle_preview_frame(args: dict):
         return text_result(str(exc))
 
     target = str(render.cache_dir() / "frame.png")
-    # the frame the timecode names (ffmpeg returns the first frame at or
-    # after the seek, so seek a quarter frame before that frame's start)
-    rate = proofs.rational_fps(_source_fps(source)) if Path(source).is_file() else None
-    seek = position
-    if rate:
-        k = int(position * rate + Fraction(1, 2))
-        seek = max(Fraction(0), Fraction(k) / rate - 1 / (4 * rate))
-    written = render.render_frame(source, seek, target)
+    fps = _source_fps(source)
+    written = render.render_frame(source, proofs.frame_seek(position, fps), target)
     if not written:
         return text_result(
             f"No frame extracted from {source}. Check the file exists and that "
@@ -296,7 +292,6 @@ async def handle_preview_frame(args: dict):
     picture = rs.load(written)
     text = f"Frame at {at}s: {written}"
     if args.get("burn") and picture is not None:
-        fps = _source_fps(source)
         lines = proofs.frame_lines(source, position, fps)
         proofs.burn_chip(picture, lines)
         picture.save(written)
@@ -314,16 +309,20 @@ async def handle_preview_check(args: dict):
         )
     target = str(render.cache_dir() / "check.png")
     kept = None
+    record_fps = None
     if args.get("filepath"):
         timeline, message = _timeline_or_message(args.get("filepath"))
         if timeline is None:
             return text_result(message)
         kept = proofs.kept_ranges(filtergraph.compile_timeline(timeline), source) or None
+        record_fps = timeline.frame_rate
     try:
+        start, end = _seconds(start, "start"), _seconds(end, "end")
         cut = _seconds(args["cut"], "cut") if args.get("cut") is not None else None
+        fps = _source_fps(source)
         result = proofs.visual_check(
-            source, _seconds(start, "start"), _seconds(end, "end"), target, cut=cut,
-            frames=int(args.get("frames", proofs.CHECK_FRAMES)), fps=_source_fps(source), kept=kept,
+            source, start, end, target, cut=cut, frames=int(args.get("frames", proofs.CHECK_FRAMES)),
+            fps=fps, kept=kept, record_fps=record_fps,
         )
     except (ValueError, TypeError) as exc:
         return text_result(str(exc))
@@ -333,16 +332,13 @@ async def handle_preview_check(args: dict):
             "that ffmpeg is on PATH."
         )
     _open_beside_terminal([result["path"]])
-    fps = _source_fps(source)
-    nominal = proofs.nominal_fps(fps)
 
     def span(a, b) -> str:
         """One range convention everywhere: in–out, the out-point exclusive, with its length."""
-        a, b = Fraction(a), Fraction(b)
-        length = int(b * nominal + Fraction(1, 2)) - int(a * nominal + Fraction(1, 2))
+        length = proofs.span_frames(a, b, fps)
         return f"{proofs.timecode(a, fps)}–{proofs.timecode(b, fps)} · {proofs.length_label(length)}"
 
-    lines = [f"Filmstrip + waveform for {source}, src {span(_seconds(start, 'start'), _seconds(end, 'end'))} "
+    lines = [f"Filmstrip + waveform for {source}, src {span(start, end)} "
              f"(out-points exclusive): {result['path']}",
              "Read from the media, not from the XML."]
     if not result["audio"]:
