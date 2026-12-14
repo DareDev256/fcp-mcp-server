@@ -91,8 +91,21 @@ def probe_duration(path: str) -> Optional[Fraction]:
         return None
 
 
+def _probe_rate(video: dict) -> Optional[Fraction]:
+    """The first usable video rate reported by ffprobe. A rate past 1000 is a
+    time base, not a frame rate (cover art reads 90000/1), and counts as none."""
+    for key in ("r_frame_rate", "avg_frame_rate"):
+        try:
+            rate = Fraction(str(video.get(key)))
+        except (ValueError, ZeroDivisionError):
+            continue
+        if 0 < rate <= 1000:
+            return rate
+    return None
+
+
 def probe_source(path: str) -> Optional[SourceInfo]:
-    """What the file behind a clip really is: length, size, still or not.
+    """What the file behind a clip really is: length, size, rate, still or not.
 
     The FCPXML's own claims are not enough to cut from. A still's asset says
     nothing about being a still beyond a zero duration, a relinked file can
@@ -104,7 +117,7 @@ def probe_source(path: str) -> Optional[SourceInfo]:
     try:
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
-             "format=format_name,duration:stream=codec_type,width,height,nb_frames",
+             "format=format_name,duration:stream=codec_type,width,height,nb_frames,r_frame_rate,avg_frame_rate",
              "-of", "json", str(path)],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
         )
@@ -117,9 +130,9 @@ def probe_source(path: str) -> Optional[SourceInfo]:
     audio = any(st.get("codec_type") == "audio" for st in data.get("streams", []))
     form = data.get("format", {})
     names = set((form.get("format_name") or "").split(","))
-    still = bool(video) and (
-        bool(names & set(_IMAGE_FORMATS)) or str(video.get("nb_frames", "")) == "1"
-    )
+    raw_frames = str(video.get("nb_frames", "")) if video else ""
+    frames = int(raw_frames) if raw_frames.isdecimal() else None
+    still = bool(video) and (bool(names & set(_IMAGE_FORMATS)) or frames == 1)
     try:
         duration = Fraction(form["duration"]).limit_denominator(100000)
     except (KeyError, ValueError, ZeroDivisionError):
@@ -131,6 +144,8 @@ def probe_source(path: str) -> Optional[SourceInfo]:
         still=still,
         has_video=video is not None,
         has_audio=audio,
+        fps=_probe_rate(video) if video else None,
+        frames=frames,
     )
 
 
@@ -159,19 +174,12 @@ def stream_facts(path: str) -> Optional[dict]:
     video = next((st for st in data.get("streams", []) if st.get("codec_type") == "video"), None)
     audio = next((st for st in data.get("streams", []) if st.get("codec_type") == "audio"), None)
 
-    def rate(text):
-        try:
-            value = Fraction(str(text))
-            return value if value > 0 else None
-        except (ValueError, ZeroDivisionError):
-            return None
-
     try:
         duration = Fraction(data.get("format", {})["duration"]).limit_denominator(100000)
     except (KeyError, ValueError, ZeroDivisionError):
         duration = None
     return {
-        "fps": rate(video.get("r_frame_rate")) if video else None,
+        "fps": _probe_rate(video) if video else None,
         "width": int(video["width"]) if video and video.get("width") else None,
         "height": int(video["height"]) if video and video.get("height") else None,
         "channels": int(audio["channels"]) if audio and audio.get("channels") else 0,

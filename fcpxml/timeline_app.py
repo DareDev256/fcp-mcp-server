@@ -369,13 +369,14 @@ def _picture_flashes(timeline) -> list:
         from . import filtergraph as _fg
         from . import proofs as _pf
 
-        runs = _pf.picture_runs(_fg.compile_timeline(timeline))
+        rate = rational_fps(timeline.frame_rate or 24)
+        runs = _pf.picture_runs(_fg.compile_timeline(timeline), fps=rate)
     except Exception:  # noqa: BLE001 - the payload never fails over a QC reading
         return []
     out = []
     for i, (a, b, layers) in enumerate(runs):
         if b - a < 6 and layers and 0 < i < len(runs) - 1:
-            out.append({"start": rational(Fraction(a, _fg.FPS)), "duration": rational(Fraction(b - a, _fg.FPS)),
+            out.append({"start": rational(a / rate), "duration": rational((b - a) / rate),
                         "frames": b - a, "verdict": "FAIL" if b - a < 2 else "WARN",
                         "shows": _pf.picture_name(layers),
                         "between": [_pf.picture_name(runs[i - 1][2]), _pf.picture_name(runs[i + 1][2])]})

@@ -1250,6 +1250,176 @@ def _png(data: bytes, tmp_path: Path, name: str = "block.png") -> rs.Raster:
     return rs.load(str(path))
 
 
+@pytest.fixture
+def ntsc_source(tmp_path):
+    source = tmp_path / "clip.mov"
+    _ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=60000/1001:d=13.013",
+        "-f", "lavfi", "-i", "sine=f=440:r=48000:d=13.013",
+        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s16le", str(source))
+    return source
+
+
+@needs_ffmpeg
+def test_probe_reads_the_ntsc_source_rate_and_frame_count(ntsc_source):
+    info = render.probe_source(str(ntsc_source))
+    assert info.fps == Fraction(60000, 1001)
+    assert info.frames == 780
+    assert info.has_audio
+
+
+@needs_ffmpeg
+def test_preview_check_uses_ntsc_source_frames(ntsc_source, tmp_path):
+    reply = _call("preview", "preview_check", {
+        "source": str(ntsc_source), "start": 0, "end": 13.013, "cut": 0.833,
+    })
+    assert "src 00:00:00:00–00:00:13:00 · 780f" in reply[0].text
+    assert "last kept  src 00:00:00:49" in reply[0].text
+    assert "first kept src 00:00:00:50" in reply[0].text
+    (_mime, data), = _images(reply)
+    png = _png(data, tmp_path)
+    header = "clip.mov · src 00:00:00:00-00:00:13:00 · 780f"
+    assert rs.read_text(png, rs.face(32), 16, 16, len(header), alphabet=rs.READABLE + "·") == header
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("at", [0.833, 0.839])
+def test_preview_frame_seeks_and_labels_ntsc_source_frame_50(ntsc_source, tmp_path, at):
+    reply = _call("preview", "preview_frame", {"source": str(ntsc_source), "at": at, "burn": True})
+    assert "burned in: SRC clip.mov 00:00:00:50 · f50" in reply[0].text
+    (_mime, data), = _images(reply)
+    png = _png(data, tmp_path)
+    f = rs.face(24)
+    sx, sb = proofs.action_safe(png.width, png.height)
+    y = png.height - sb - (f.height + proofs.BURN_PAD) + proofs.BURN_PAD // 2
+    x = sx + proofs.BURN_PAD
+    assert rs.read_text(png, f, x, y, 11, alphabet=DIGITS) == "00:00:00:50"
+    assert rs.read_text(png, f, x + f.measure("00:00:00:50 · "), y, 3) == "f50"
+    expected = _frame_by_index(str(ntsc_source), 50, 320, 180)
+    next_frame = _frame_by_index(str(ntsc_source), 51, 320, 180)
+    same = _diff(png, 0, 0, expected, 320, 100)
+    after = _diff(png, 0, 0, next_frame, 320, 100)
+    assert same < 1 and after > same + 1, (same, after)
+
+
+@pytest.fixture
+def ntsc_timeline(ntsc_source, tmp_path):
+    path = tmp_path / "ntsc.fcpxml"
+    path.write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.13">
+  <resources>
+    <format id="r1" frameDuration="1001/60000s" width="320" height="180"/>
+    <asset id="r2" name="clip" start="0s" duration="780780/60000s" hasVideo="1" hasAudio="1" format="r1">
+      <media-rep kind="original-media" src="{ntsc_source.as_uri()}"/>
+    </asset>
+  </resources>
+  <library><event name="E"><project name="NTSC">
+    <sequence format="r1" duration="780780/60000s" tcStart="0s" tcFormat="NDF"><spine>
+      <asset-clip ref="r2" name="clip" offset="0s" start="0s" duration="780780/60000s"/>
+    </spine></sequence>
+  </project></event></library>
+</fcpxml>''')
+    return path
+
+
+@needs_ffmpeg
+def test_analyze_timeline_measures_the_picture_in_ntsc_frames(ntsc_timeline):
+    timeline = FCPXMLParser().parse_file(str(ntsc_timeline)).timelines[0]
+    assert filtergraph.compile_timeline(timeline).total_frames == 312
+    reply = _call("inspect", "analyze_timeline", {"filepath": str(ntsc_timeline)})
+    assert "**Duration**: 00:00:13:00 (780f" in reply[0].text
+    assert "**Shortest on screen**: 780f (clip)" in reply[0].text
+
+
+@needs_ffmpeg
+def test_preview_sheet_prints_ntsc_timeline_frames(ntsc_timeline, tmp_path):
+    reply = _call("preview", "preview_sheet", {"filepath": str(ntsc_timeline)})
+    assert "Duration: 00:00:13:00 · 780f" in reply[0].text
+    assert "#1 clip rec 00:00:00:00 780f" in reply[0].text
+    (_mime, data), = _images(reply)
+    png = _png(data, tmp_path)
+    lay = proofs.LAYOUTS["desktop"]
+    assert rs.read_text(png, rs.face(24), lay.margin, lay.margin + rs.face(32).height,
+                        11, alphabet=DIGITS) == "00:00:13:00"
+
+
+def _ntsc_cuts(tmp_path, spine: str):
+    """A 59.94p timeline over media that need not exist: the text outputs only read the XML."""
+    path = tmp_path / "cuts.fcpxml"
+    path.write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.13">
+  <resources>
+    <format id="r1" frameDuration="1001/60000s" width="320" height="180"/>
+    <asset id="r2" name="a" start="0s" duration="600600/60000s" hasVideo="1" format="r1">
+      <media-rep kind="original-media" src="{(tmp_path / "a.mov").as_uri()}"/>
+    </asset>
+  </resources>
+  <library><event name="E"><project name="Cuts">
+    <sequence format="r1" duration="600600/60000s" tcStart="0s" tcFormat="NDF"><spine>{spine}</spine></sequence>
+  </project></event></library>
+</fcpxml>''')
+    return path, FCPXMLParser().parse_file(str(path)).timelines[0]
+
+
+def _ntsc_clip(name: str, offset: int, frames: int, start: int = 0) -> str:
+    return (f'<asset-clip ref="r2" name="{name}" offset="{offset * 1001}/60000s" '
+            f'start="{start * 1001}/60000s" duration="{frames * 1001}/60000s"/>')
+
+
+def test_preview_timeline_and_burn_count_ntsc_frames(tmp_path):
+    path, timeline = _ntsc_cuts(tmp_path, _ntsc_clip("one", 0, 300) + _ntsc_clip("two", 300, 300, 300))
+    graph = filtergraph.compile_timeline(timeline)
+    text = proofs.text_timeline(timeline, graph, 100, filepath=str(path))
+    assert "00:00:10:00 · 600f" in text.splitlines()[0]
+    row = next(line for line in text.splitlines() if line.startswith("2 "))
+    assert row.split()[2:5] == ["00:00:05:00", "00:00:10:00", "300f"]
+    # output frame 120 is 5.0 s, the cut's neighbourhood: never a frame of the other clip
+    assert proofs.burn_text(graph, 0, 59.94)[0].startswith("REC 00:00:00:00 · f0")
+    for k in range(graph.total_frames):
+        rec = proofs.burn_text(graph, k, 59.94)[0]
+        n = int(rec.split(" · f")[1].split()[0])
+        assert rec.endswith("one") == (n < 300), (k, rec)
+    assert int(proofs.burn_text(graph, graph.total_frames - 1, 59.94)[0].split(" · f")[1].split()[0]) >= 595
+
+
+@pytest.mark.parametrize("frames", [7, 8, 11, 30])
+def test_a_transition_keeps_its_length_in_ntsc_frames(tmp_path, frames):
+    spine = (_ntsc_clip("one", 0, 300, 60)
+             + f'<transition name="Cross Dissolve" offset="{(300 - frames // 2) * 1001}/60000s" '
+               f'duration="{frames * 1001}/60000s"/>'
+             + _ntsc_clip("two", 300, 300, 60))
+    path, timeline = _ntsc_cuts(tmp_path, spine)
+    for name in ("one", "two"):  # the compiler skips a transition beside missing media
+        (tmp_path / "a.mov").touch()
+    graph = filtergraph.compile_timeline(timeline)
+    assert graph.transitions, graph.substitutions
+    text = proofs.text_timeline(timeline, graph, 100, filepath=str(path))
+    assert f"D {frames}f" in text
+    into = [c.transition_in for c in proofs.sheet_cells(graph, 59.94) if c.transition_in]
+    assert into == [f"{frames}f"]
+
+
+def test_view_lists_a_flash_in_ntsc_frames(tmp_path):
+    from fcpxml import timeline_app
+
+    _path, timeline = _ntsc_cuts(tmp_path, _ntsc_clip("one", 0, 300) + _ntsc_clip("blip", 300, 2)
+                                 + _ntsc_clip("two", 302, 298, 300))
+    (flash,) = timeline_app._picture_flashes(timeline)
+    assert (flash["frames"], flash["verdict"]) == (2, "WARN")
+    assert Fraction(flash["start"].rstrip("s")) == Fraction(300 * 1001, 60000)
+    assert Fraction(flash["duration"].rstrip("s")) == Fraction(2 * 1001, 60000)
+
+
+@needs_ffmpeg
+def test_scene_strip_counts_ntsc_frames(ntsc_source, tmp_path):
+    end = Fraction(780 * 1001, 60000)
+    rows = [("clip", str(ntsc_source), Fraction(1), Fraction(1))]
+    strip = proofs.scene_strip(rows, tmp_path, 59.94, scenes=[(0, end)])
+    words = [run.text for run in strip["rasters"][0].runs]
+    assert "1  00:00:00:00  780f" in words
+
+
 @needs_ffmpeg
 def test_the_frame_burn_names_the_file_its_timecode_and_frame_number(gym, tmp_path):
     """Read at the action-safe place: 32 px in and 18 px up at 640x360."""

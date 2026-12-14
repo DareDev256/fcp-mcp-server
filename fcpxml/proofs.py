@@ -53,7 +53,7 @@ from typing import Optional
 
 from . import filtergraph as fg
 from . import raster as rs
-from .rational import nominal_fps, rational_fps
+from .rational import nominal_fps, rational_fps, to_frames
 from .words import plural
 
 GROUND, PANEL = rs.colour("ground"), rs.colour("panel")
@@ -62,13 +62,21 @@ LINE, LINE_STRONG, DANGER = rs.colour("line"), rs.colour("line-strong"), rs.colo
 WHITE = rs.colour("on-media")
 
 
+def frame_number(seconds: Fraction, fps) -> int:
+    """Nearest frame to an instant at the exact rate."""
+    rate = fps if isinstance(fps, Fraction) else rational_fps(fps)
+    return to_frames(Fraction(seconds), 1 / rate)
+
+
+def span_frames(start: Fraction, end: Fraction, fps) -> int:
+    """Length between the labelled in-point and exclusive out-point."""
+    return frame_number(end, fps) - frame_number(start, fps)
+
+
 def timecode(seconds: Fraction, fps) -> str:
     """HH:MM:SS:FF of an instant at a frame rate (non-drop, nominal frames
     per labelled second: 23.98 counts 0..23)."""
-    exact = rational_fps(fps)
-    nominal = nominal_fps(fps)
-    frames = int(Fraction(seconds) * exact + Fraction(1, 2))  # the frame the instant falls in, to the nearest
-    return frames_timecode(frames, nominal)
+    return frames_timecode(frame_number(seconds, fps), nominal_fps(fps))
 
 
 def frames_timecode(frames: int, nominal: int) -> str:
@@ -128,13 +136,17 @@ def source_tc(segment, into: Fraction, fps) -> str:
     return timecode(segment.src_in + into, fps)
 
 
-def exact_frame(source: str, t: Fraction, fps, width: int, height: int) -> Optional[rs.Raster]:
-    """The frame a timecode names, not the next one: ffmpeg returns the first
+def frame_seek(t: Fraction, fps) -> Fraction:
+    """Seek time for the frame a timecode names: ffmpeg returns the first
     frame whose time is at or after the seek, so seek a quarter of a frame
     before the labelled frame's own start."""
-    rate = rational_fps(fps)
-    k = int(Fraction(t) * rate + Fraction(1, 2))
-    return rs.frame(source, max(Fraction(0), Fraction(k) / rate - 1 / (4 * rate)), width, height)
+    rate = fps if isinstance(fps, Fraction) else rational_fps(fps)
+    return max(Fraction(0), (frame_number(t, rate) - Fraction(1, 4)) / rate)
+
+
+def exact_frame(source: str, t: Fraction, fps, width: int, height: int) -> Optional[rs.Raster]:
+    """Read the frame named by the timecode."""
+    return rs.frame(source, frame_seek(t, fps), width, height)
 
 
 def video_segments(graph) -> list:
@@ -160,28 +172,37 @@ def stack_at(graph, k: int) -> list:
 def layers_at(graph, k: int, height: int = 720) -> list:
     """The clips seen at output frame ``k``, top layer first, down to (and
     including) the first one that fills the frame: what is ON SCREEN."""
+    return _visible_layers(graph, stack_at(graph, k), height)
+
+
+def _visible_layers(graph, stack, height: int) -> list:
     out = []
-    for s in stack_at(graph, k):
+    for s in stack:
         out.append(s)
         if covers(graph, s, height):
             break
     return out
 
 
-def picture_runs(graph, height: int = 720) -> list:
+def picture_runs(graph, height: int = 720, *, fps=fg.FPS) -> list:
     """[(first frame, frame after the last, layers)] where the picture's layers
-    stay the same: the edit as it is SEEN, connected clips included."""
-    runs, last, first = [], None, 0
-    for k in range(graph.total_frames):
-        layers = tuple(layers_at(graph, k, height))
+    stay the same. The exact segment boundaries can be read on either the
+    proxy grid or the timeline grid."""
+    frame_duration = 1 / rational_fps(fps)
+    total = to_frames(graph.total, frame_duration)
+    stack = sorted(video_segments(graph), key=lambda s: -s.lane)
+    spans = [(to_frames(s.tl_in, frame_duration), to_frames(s.tl_out, frame_duration), s) for s in stack]
+    # The stack can only change at a clip boundary.
+    edges = sorted({0, total} | {k for a, b, _ in spans for k in (a, b) if 0 < k < total})
+    runs, last = [], None
+    for a, b in zip(edges, edges[1:]):
+        layers = tuple(_visible_layers(graph, (s for lo, hi, s in spans if lo <= a < hi), height))
         key = tuple(id(s) for s in layers)
-        if last is None:
-            last, first, held = key, k, layers
-        elif key != last:
-            runs.append((first, k, held))
-            last, first, held = key, k, layers
-    if last is not None:
-        runs.append((first, graph.total_frames, held))
+        if key == last:
+            runs[-1] = (runs[-1][0], b, layers)
+        else:
+            runs.append((a, b, layers))
+            last = key
     return runs
 
 
@@ -250,38 +271,39 @@ class Cell:
     notes: tuple = ()         # grey lines: "ends 1f before #6", "dup 66f with #5"
 
 
-def record_order(graph) -> list:
+def record_order(graph, fps=fg.FPS) -> list:
     """Video clips in record order: by first frame, the spine before a lane
     at the same frame, higher lanes after lower."""
-    return sorted(video_segments(graph), key=lambda s: (frame_of(s.tl_in), s.lane != 0, s.lane))
+    return sorted(video_segments(graph), key=lambda s: (frame_number(s.tl_in, fps), s.lane != 0, s.lane))
 
 
-def sheet_cells(graph) -> list:
+def sheet_cells(graph, fps=fg.FPS) -> list:
     """Every video clip of a compiled timeline as a cell, in record order,
     with the transition that leads into each spine cell."""
+    rate = rational_fps(fps)
     spine = [s for s in graph.segments if s.lane == 0]
     into = {}
     for t in graph.transitions:
         if t.boundary + 1 < len(spine):
-            into[id(spine[t.boundary + 1])] = (length_label(t.end - t.start), id(spine[t.boundary]))
-    # numbered over EVERY clip (audio ones too) in record order, so a cell's
-    # number is the text timeline's event number; only pictures get a cell
+            frames = span_frames(t.tl_in, t.tl_out, rate)
+            into[id(spine[t.boundary + 1])] = (length_label(frames), id(spine[t.boundary]))
+    # Number every clip in record order. Only pictures get a cell.
     every = sorted([s for s in graph.segments if s.kind == "clip"],
-                   key=lambda s: (frame_of(s.tl_in), s.lane != 0, s.lane))
+                   key=lambda s: (frame_number(s.tl_in, rate), s.lane != 0, s.lane))
     index = {id(s): i for i, s in enumerate(every, 1)}
-    order = record_order(graph)
+    order = record_order(graph, rate)
     # one flash is one red badge, on the card whose picture flashes (diagnose
     # counts it once); the clip whose early end left it showing gets a grey
     # line saying so
     flashed, notes = {}, {}
-    runs = picture_runs(graph)
-    nominal = nominal_fps(24)
+    runs = picture_runs(graph, fps=rate)
+    nominal = nominal_fps(rate)
     for i, (fa, fb, layers) in enumerate(runs):
         if fb - fa < 6 and layers and 0 < i < len(runs) - 1:
             top = layers[0]
-            src = int((top.src_in + Fraction(fa, fg.FPS) - top.tl_in) * nominal + Fraction(1, 2))
+            src = top.src_in + Fraction(fa) / rate - top.tl_in
             flashed.setdefault(id(top), (f"flash {length_label(fb - fa)} {frames_timecode(fa, nominal)}",
-                                         f"src {frames_timecode(src, nominal)}"))
+                                         f"src {timecode(src, rate)}"))
             before = runs[i - 1][2][0] if runs[i - 1][2] else None
             after = runs[i + 1][2][0] if runs[i + 1][2] else None
             if before is not None and before is not top and after is not None and id(after) in index:
@@ -292,9 +314,7 @@ def sheet_cells(graph) -> list:
         for b in pictures[a_i + 1:]:
             if a.source != b.source:
                 continue
-            fa_in, fa_out = (int(v * nominal + Fraction(1, 2)) for v in (a.src_in, a.src_out))
-            fb_in, fb_out = (int(v * nominal + Fraction(1, 2)) for v in (b.src_in, b.src_out))
-            shared = min(fa_out, fb_out) - max(fa_in, fb_in)
+            shared = span_frames(max(a.src_in, b.src_in), min(a.src_out, b.src_out), rate)
             if shared > 0:
                 notes.setdefault(id(a), []).append(f"dup {length_label(shared)} with #{index[id(b)]}")
                 notes.setdefault(id(b), []).append(f"dup {length_label(shared)} with #{index[id(a)]}")
@@ -304,9 +324,9 @@ def sheet_cells(graph) -> list:
         label, outgoing = into.get(id(s), ("", None))
         host = 0
         if s.lane:
-            under = next((h for h in spine if h.kind == "clip" and frame_of(h.tl_in) <= frame_of(s.tl_in) < frame_of(h.tl_out)), None)
+            under = next((h for h in spine if h.kind == "clip" and h.tl_in <= s.tl_in < h.tl_out), None)
             host = index.get(id(under), 0) if under is not None else 0
-        cells.append(Cell(n, s.label, s.lane, frame_of(s.tl_in), frame_of(s.tl_out) - frame_of(s.tl_in),
+        cells.append(Cell(n, s.label, s.lane, frame_number(s.tl_in, rate), span_frames(s.tl_in, s.tl_out, rate),
                           s.source, s.src_in, s.src_out, s.file_time(s.duration / 2), s.missing,
                           label, index.get(outgoing, 0), host, flashed.get(id(s), ()),
                           tuple(notes.get(id(s), ()))))
@@ -350,7 +370,7 @@ def wrap_items(items: list, f: rs.Face, width: int, sep: str = " · ") -> list:
     return lines
 
 
-def _cell_text(cell: Cell, f: rs.Face, width: int, nominal: int) -> list:
+def _cell_text(cell: Cell, f: rs.Face, width: int, fps) -> list:
     """The cell's label lines as (text, colour, right-aligned extra):
     name (wrapped, never cut) with its length at the right of its last line,
     then "rec <in>" (cyan: record time) and "src <in>" (an in-point and a
@@ -363,9 +383,8 @@ def _cell_text(cell: Cell, f: rs.Face, width: int, nominal: int) -> list:
     room = width - f.measure(length) - 2 * f.advance
     name_lines = rs.fit(cell.name, f, room)
     lines = [(n, INK, length if i == len(name_lines) - 1 else "") for i, n in enumerate(name_lines)]
-    src_in = frames_timecode(int(cell.src_in * nominal + Fraction(1, 2)), nominal)
-    lines.append((f"rec {frames_timecode(cell.start, nominal)}", ACCENT, ""))
-    lines.append((f"src {src_in}", MUTE, ""))
+    lines.append((f"rec {frames_timecode(cell.start, nominal_fps(fps))}", ACCENT, ""))
+    lines.append((f"src {timecode(cell.src_in, fps)}", MUTE, ""))
     if cell.over:
         lines.append((f"over #{cell.over}", MUTE, ""))
     if cell.transition_in:
@@ -392,21 +411,20 @@ def contact_sheet(timeline, graph, out_dir: Path, *, layout: str = "desktop", fi
     lay = LAYOUTS[layout]
     label = rs.face(24, lay.scale)
     title = rs.face(32, 1) if lay.scale == 1 else rs.face(24, lay.scale)
-    fps = getattr(timeline, "frame_rate", 24) or 24
-    nominal = nominal_fps(fps)
-    cells = sheet_cells(graph)
+    fps = rational_fps(getattr(timeline, "frame_rate", 24) or 24)
+    cells = sheet_cells(graph, fps)
     inner = lay.width - 2 * lay.margin
     cell_w = (inner - (lay.columns - 1) * lay.gutter) // lay.columns
     # even, so every text row of the phone page (drawn at 2x) sits on the
     # even pixel grid and halves to the exact 1x glyph at 390 px
     cell_h = cell_w * 9 // 16 // 2 * 2
-    lines_max = max([len(_cell_text(c, label, cell_w, nominal)) for c in cells] or [4])
+    lines_max = max([len(_cell_text(c, label, cell_w, fps)) for c in cells] or [4])
     band = lines_max * label.height + 8
     row_h = cell_h + band + lay.gutter
 
     project = str(getattr(timeline, "name", "") or "timeline")
-    meta = [frames_timecode(graph.total_frames, nominal),
-            f"{float(rational_fps(fps)):.3f}".rstrip("0").rstrip(".") + " fps",
+    meta = [timecode(graph.total, fps),
+            f"{float(fps):.3f}".rstrip("0").rstrip(".") + " fps",
             counts_label(timeline), f"sha256 {short_hash(filepath)}",
             today or datetime.date.today().isoformat()]
 
@@ -473,7 +491,7 @@ def contact_sheet(timeline, graph, out_dir: Path, *, layout: str = "desktop", fi
             r.fill(x, cy, label.measure(chip) + 2 * pad, label.height + pad, GROUND)
             r.text(chip, label, x + pad, cy + pad // 2, INK)  # cyan is record time only
             ly = cy + cell_h + 4
-            for text, colour, right in _cell_text(cell, label, cell_w, nominal):
+            for text, colour, right in _cell_text(cell, label, cell_w, fps):
                 r.text(text, label, x, ly, colour)
                 if right:
                     r.text(right, label, x + cell_w - label.measure(right), ly, MUTE)
@@ -692,14 +710,14 @@ def join_records(kept: list, before_t: Fraction, after_t: Fraction) -> list:
     return out
 
 
-def kept_sides(gap: tuple, spans: list, nominal: int) -> Optional[str]:
+def kept_sides(gap: tuple, spans: list, fps) -> Optional[str]:
     """How the removed span sits inside the silence it came from, read from
     the edit and the measured audio: "silence 36f, 1f kept each side"."""
     a, b = gap
-    fa, fb = int(a * nominal + Fraction(1, 2)), int(b * nominal + Fraction(1, 2))
+    fa, fb = frame_number(a, fps), frame_number(b, fps)
     for sa, sb in spans:
         if sa < b and a < sb:
-            fsa, fsb = int(sa * nominal + Fraction(1, 2)), int(sb * nominal + Fraction(1, 2))
+            fsa, fsb = frame_number(sa, fps), frame_number(sb, fps)
             before, after = fa - fsa, fsb - fb
             if before == after and before >= 0:
                 side = f"{length_label(before)} kept each side"
@@ -732,12 +750,12 @@ def scale_ticks(threshold_db: float) -> list:
 
 def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, cut: Optional[Fraction] = None,
                  frames: int = CHECK_FRAMES, fps=None, kept: Optional[list] = None,
-                 threshold_db: float = SILENCE_DB) -> dict:
+                 threshold_db: float = SILENCE_DB, record_fps=None) -> dict:
     """Compose the check: two bands, each = its frames, its own ruler and
     its own waveform on that band's time axis, then (when there is a cut)
     the join as played, off the band grid under a rule and a heading.
     ``kept`` (from :func:`kept_ranges`) marks what the edit removed and finds
-    the cut; its out-point and in-point are marked on the bands they fall in."""
+    the cut. ``fps`` labels the source and ``record_fps`` labels the timeline."""
     if end <= start:
         raise ValueError(f"end must be after start (got {start} -> {end})")
     if not 2 <= frames <= 2 * CHECK_PER_BAND or frames % 2:
@@ -748,8 +766,9 @@ def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, 
     if shutil.which("ffmpeg") is None or not Path(source).is_file():
         return {"path": None}
     fps = fps or 24
-    nominal = nominal_fps(fps)
-    one = Fraction(1, nominal)
+    fps = fps if isinstance(fps, Fraction) else rational_fps(fps)
+    record_fps = record_fps or fps
+    one = 1 / fps
     f = rs.face(32)
     margin, fw, fh = 16, CHECK_FRAME_W, CHECK_FRAME_H
     x0, x1 = margin, CHECK_WIDTH - margin - DB_COLUMN
@@ -764,7 +783,7 @@ def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, 
 
     name = Path(source).name
     head_lines = wrap_items([name, f"src {timecode(start, fps)}-{timecode(end, fps)}",
-                             length_label(int(end * nominal + Fraction(1, 2)) - int(start * nominal + Fraction(1, 2))),
+                             length_label(span_frames(start, end, fps)),
                              "RMS cyan over peak grey"], f, CHECK_WIDTH - 2 * margin)
     band_top = margin + len(head_lines) * f.height + 8
     label_gap = 4
@@ -899,7 +918,7 @@ def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, 
             lo, hi = max(a, b0), min(c, b1)
             if hi <= lo:
                 continue
-            frames_long = int(c * nominal + Fraction(1, 2)) - int(a * nominal + Fraction(1, 2))
+            frames_long = span_frames(a, c, fps)
             ends = (f"silence to {timecode(c, fps)}", f"to {timecode(c, fps)}")
             if a >= b0:  # named once, in the band it starts in
                 rows = [(f"silence {_seconds_label(c - a)} ({length_label(frames_long)})",
@@ -932,7 +951,7 @@ def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, 
         y += 1 + 8
         # cyan is record time only: the words are white, "rec <tc>" cyan
         if at_cut["rec"] is not None:
-            lead, rec_tc = "the join, as played: cut at ", "rec " + timecode(at_cut["rec"], fps)
+            lead, rec_tc = "the join, as played: cut at ", "rec " + timecode(at_cut["rec"], record_fps)
             r.text(lead, f, margin, y, INK)
             r.text(rec_tc, f, margin + f.measure(lead), y, ACCENT)
             heading = lead + rec_tc
@@ -956,7 +975,7 @@ def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, 
             cy = y + JOIN_H + 4
             fw_ = cap_w
             if recs[j] is not None:
-                rec_line = "rec " + timecode(recs[j], fps)
+                rec_line = "rec " + timecode(recs[j], record_fps)
                 r.text(rec_line, f, px + (fw_ - f.measure(rec_line)) // 2, cy, ACCENT)
                 cy += f.height
             src_line = "src " + timecode(t, fps)
@@ -965,10 +984,10 @@ def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, 
         lines = [(f"last kept  src {timecode(before_t, fps)}", INK), (f"first kept src {timecode(after_t, fps)}", INK)]
         gap = at_cut["in"] - at_cut["out"]
         if gap > 0:
-            removed_f = int(at_cut["in"] * nominal + Fraction(1, 2)) - int(at_cut["out"] * nominal + Fraction(1, 2))
+            removed_f = span_frames(at_cut["out"], at_cut["in"], fps)
             lines.append((f"removed {timecode(at_cut['out'], fps)}-{timecode(at_cut['in'], fps)} · "
                           f"{length_label(removed_f)}", MUTE))
-            sides = kept_sides((at_cut["out"], at_cut["in"]), spans, nominal)
+            sides = kept_sides((at_cut["out"], at_cut["in"]), spans, fps)
             if sides:
                 lines.append((sides, MUTE))
         ly = y
@@ -1002,8 +1021,7 @@ def scene_strip(rows: list, out_dir: Path, fps=24, *, scenes: Optional[list] = N
     width = 1344
     tx = margin + 2 * (fw + gap)
     text_w = width - margin - tx
-    nominal = nominal_fps(fps)
-    one = Fraction(1, nominal)
+    one = 1 / rational_fps(fps)
     same = all(Fraction(row[2]) == Fraction(row[3]) for row in rows)
     clips = sorted({row[0] for row in rows})
     out = {"pages": [], "rasters": [], "problems": []}
@@ -1061,7 +1079,7 @@ def scene_strip(rows: list, out_dir: Path, fps=24, *, scenes: Optional[list] = N
             y += 0
             r.text(f"Scenes ({len(scenes)}), record in, length:", f, margin, y, INK)
             for i, (a, b) in enumerate(scenes, 1):
-                frames = int(Fraction(b) * nominal + Fraction(1, 2)) - int(Fraction(a) * nominal + Fraction(1, 2))
+                frames = span_frames(Fraction(a), Fraction(b), fps)
                 line = f"{i}  {timecode(Fraction(a), fps)}  {length_label(frames)}"
                 r.text(line, f, margin, y + i * f.height, MUTE)
         out["problems"] += rs.legibility_problems(r, cells=2 * len(page)) + rs.collisions(r)
@@ -1262,7 +1280,7 @@ def cut_strip(graph, cut: Cut, out_path: str, *, fps=24, total: int = 0, project
     for t in graph.transitions:
         if t.start <= cut.frame < t.end:
             notes += [(line, MUTE) for line in rs.fit(
-                f"{t.name or 'a transition'} ({length_label(t.end - t.start)}) plays over this cut; "
+                f"{t.name or 'a transition'} ({length_label(span_frames(t.tl_in, t.tl_out, fps))}) plays over this cut; "
                 "each frame shows its own side's clip", f, inner)]
     for why, clip in approximate:
         notes += [(line, DANGER) for line in rs.fit(f"{why} ({clip})", f, inner)]  # red: failure (frame not exact)
@@ -1396,11 +1414,25 @@ def burn_chip(picture: rs.Raster, lines: list) -> rs.Raster:
     ``picture``, in place; returns the chip. A frame under 540 px tall takes
     the 12x24 face (15 px capitals), so the chip stays a label, not a band."""
     f = burn_face(picture.height) if picture.height >= 540 else rs.face(24)
-    chip = _chip(lines, f)
     x, bottom = action_safe(picture.width, picture.height)
+    room = picture.width - 2 * x - 2 * BURN_PAD
+    wrapped = []
+    for line in lines:
+        row, used = [], 0
+        for text, colour in line:
+            if row and used + f.measure(text) > room:
+                wrapped.append(row)
+                row, used = [], 0
+            parts = rs.fit(text.strip(), f, room) if f.measure(text) > room else [text if row else text.lstrip()]
+            wrapped.extend([[(part, colour)] for part in parts[:-1]])
+            row.append((parts[-1], colour))
+            used += f.measure(parts[-1])
+        if row:
+            wrapped.append(row)
+    chip = _chip(wrapped, f)
     y = picture.height - bottom - chip.height
-    for yy in range(chip.height):
-        for xx in range(chip.width):
+    for yy in range(max(0, -y), chip.height):
+        for xx in range(min(chip.width, picture.width - x)):
             i = (yy * chip.width + xx) * 4
             if chip.px[i + 3]:
                 j = ((y + yy) * picture.width + (x + xx)) * picture.channels
@@ -1413,7 +1445,7 @@ def burn_chip(picture: rs.Raster, lines: list) -> rs.Raster:
 def frame_lines(source: str, at: Fraction, fps) -> list:
     """The frame burn-in: "SRC Squat.mov 00:00:07:06 · f174"."""
     nominal = nominal_fps(fps)
-    frame = int(Fraction(at) * rational_fps(fps) + Fraction(1, 2))
+    frame = frame_number(at, fps)
     return [[("SRC ", MUTE), (Path(source).name + " ", WHITE), (frames_timecode(frame, nominal), WHITE),
              (f" · f{frame}", MUTE)]]  # a source time: white; cyan is record time only
 
@@ -1438,12 +1470,16 @@ def burn_text(graph, k: int, fps, height: int = 720) -> tuple:
     screen, top first>", "SRC <file> <source tc>" of the top layer, and,
     when it covers a clip, "over <that clip's file> <its source tc>", each
     read through its own clip: ("REC 00:00:18:00 · f432  Bench (L1)",
-    "SRC Bench.mov 00:00:00:21", "over Squat.mov 00:00:15:20")."""
+    "SRC Bench.mov 00:00:00:21", "over Squat.mov 00:00:15:20"). The record
+    time and f number are timeline frames, not output frames."""
     nominal = nominal_fps(fps)
     layers = layers_at(graph, k, height)
     stack = stack_at(graph, k)
     hidden = stack[len(layers)] if len(stack) > len(layers) else None
-    rec = f"REC {frames_timecode(k, nominal)} · f{k}  {picture_name(layers)}"
+    n = frame_number(Fraction(k, fg.FPS), fps)
+    if layers:  # never a frame outside the clip that is shown
+        n = min(max(n, frame_number(layers[0].tl_in, fps)), frame_number(layers[0].tl_out, fps) - 1)
+    rec = f"REC {frames_timecode(n, nominal)} · f{n}  {picture_name(layers)}"
     if not layers:
         return rec, "SRC none (black)", ""
     top = layers[0]
@@ -1572,7 +1608,11 @@ def text_timeline(timeline, graph, width: int = 64, filepath: str = "") -> str:
     total = graph.total
     name = str(getattr(timeline, "name", "timeline") or "timeline")
     rate = f"{float(rational_fps(fps)):.3f}".rstrip("0").rstrip(".")
-    head = (f"{name} — {frames_timecode(graph.total_frames, nominal)} · {length_label(graph.total_frames)} · "
+
+    def rec_frame(t) -> int:
+        return frame_number(t, fps)
+
+    head = (f"{name} — {frames_timecode(rec_frame(total), nominal)} · {length_label(rec_frame(total))} · "
             f"{rate} fps · {counts_label(timeline)}" + (f" · sha256 {short_hash(filepath)}" if filepath else ""))
     if total <= 0:
         return head + "\n(empty timeline)"
@@ -1669,13 +1709,13 @@ def text_timeline(timeline, graph, width: int = 64, filepath: str = "") -> str:
     # "!" row at its time
     lines.append("")
     clips = [s for s in graph.segments if s.kind == "clip"]
-    order = sorted(clips, key=lambda s: (frame_of(s.tl_in), s.lane != 0, s.lane))
+    order = sorted(clips, key=lambda s: (rec_frame(s.tl_in), s.lane != 0, s.lane))
     into = {}
     for tr in graph.transitions:
         if tr.boundary + 1 < len(spine):
             into[id(spine[tr.boundary + 1])] = tr
     flashes = []
-    runs = picture_runs(graph)
+    runs = picture_runs(graph, fps=fps)
     for i, (fa, fb, layers) in enumerate(runs):
         if fb - fa < 6 and layers and 0 < i < len(runs) - 1:
             flashes.append((fa, fb, layers, runs[i - 1][2], runs[i + 1][2]))
@@ -1691,7 +1731,7 @@ def text_timeline(timeline, graph, width: int = 64, filepath: str = "") -> str:
         return frames_timecode(frames, nominal)
 
     def src_tc(seconds):
-        return frames_timecode(int(Fraction(seconds) * nominal + Fraction(1, 2)), nominal)
+        return frames_timecode(frame_number(seconds, fps), nominal)
 
     def cols(num, track, rin, rout, length, tr, clip, source, sin, sout, note=""):
         return (f"{num:<4}{track:<8}{rin:<13}{rout:<13}{length:<8}{tr:<7}{clip:<{name_w + 2}}"
@@ -1700,36 +1740,36 @@ def text_timeline(timeline, graph, width: int = 64, filepath: str = "") -> str:
     lines.append(cols("#", "track", "rec in", "rec out", "length", "tr", "clip", "source", "src in", "src out", "note"))
     events = []
     for n, s in enumerate(order, 1):
-        fa, fb = frame_of(s.tl_in), frame_of(s.tl_out)
+        fa, fb = rec_frame(s.tl_in), rec_frame(s.tl_out)
         tr = into.get(id(s))
         track = track_kind(s) if s.lane == 0 else f"L{s.lane} {track_kind(s)}"
         note = ", ".join(x for x in ("off (disabled: not seen, not heard)" if not getattr(s, "enabled", True)
                                      else "", "MEDIA MISSING" if s.missing else "") if x)
         events.append((fa, 3, cols(str(n), track, tcs(fa), tcs(fb), length_label(fb - fa),
-                                   f"D {length_label(tr.end - tr.start)}" if tr else "", s.label, source_name(s),
+                                   f"D {length_label(span_frames(tr.tl_in, tr.tl_out, fps))}" if tr else "", s.label, source_name(s),
                                    src_tc(s.src_in), src_tc(s.src_out), note)))
     for t, m in markers:
         kind = getattr(getattr(m, "marker_type", None), "value", "") or "marker"
         # a marker has no clip or source: its name and kind are its note
-        events.append((frame_of(t), 0, cols("^", "marker", tcs(frame_of(t)), "", "", "", "", "", "", "",
+        events.append((rec_frame(t), 0, cols("^", "marker", tcs(rec_frame(t)), "", "", "", "", "", "", "",
                                             f"{m.name} ({kind})")))
     for tr in graph.transitions:
         if tr.boundary + 1 >= len(spine):
             continue
         out_seg, in_seg = spine[tr.boundary], spine[tr.boundary + 1]
-        cut = frame_of(in_seg.tl_in)
-        where = ("centred on " if tr.start + tr.end == 2 * cut
-                 else f"starts {cut - tr.start}f before the cut ") + tcs(cut)
+        cut, a, b = rec_frame(in_seg.tl_in), rec_frame(tr.tl_in), rec_frame(tr.tl_out)
+        where = ("centred on " if tr.tl_in + tr.tl_out == 2 * in_seg.tl_in
+                 else f"starts {cut - a}f before the cut ") + tcs(cut)
         kind = "AV" if out_seg.has_audio and in_seg.has_audio else "V"
-        events.append((tr.start, 2, cols("D", kind, tcs(tr.start), tcs(tr.end), length_label(tr.end - tr.start), "",
+        events.append((a, 2, cols("D", kind, tcs(a), tcs(b), length_label(b - a), "",
                                          tr_name(tr), "", "", "", f"{out_seg.label} > {in_seg.label}, {where}")))
     # a transition inside a connected storyline: a D row on its lane, the
     # same columns as the spine's (the proxy draws it as a cut and says so)
     for s in storylines:
         for tr in s.transitions:
-            cut = frame_of(fg._seconds(tr.start))
-            length = frame_of(fg._seconds(tr.duration))
-            lead = frame_of(fg._seconds(tr.lead)) if tr.lead is not None else length // 2
+            cut = rec_frame(fg._seconds(tr.start))
+            length = rec_frame(fg._seconds(tr.duration))
+            lead = rec_frame(fg._seconds(tr.lead)) if tr.lead is not None else length // 2
             outgoing = next((c.name for c in s.clips
                              if c.timeline_start.frames + c.duration.frames == tr.start.frames), None)
             incoming = next((c.name for c in s.clips if c.timeline_start.frames == tr.start.frames), None)
@@ -1745,8 +1785,8 @@ def text_timeline(timeline, graph, width: int = 64, filepath: str = "") -> str:
         events.append((fa, 1, cols("!", track_kind(top) if top.lane == 0 else f"L{top.lane} {track_kind(top)}",
                                    tcs(fa), tcs(fb), length_label(fb - fa), "", top.label,
                                    source_name(top),
-                                   src_tc(top.src_in + Fraction(fa, fg.FPS) - top.tl_in),
-                                   src_tc(top.src_in + Fraction(fb, fg.FPS) - top.tl_in),
+                                   src_tc(top.src_in + Fraction(fa) / rational_fps(fps) - top.tl_in),
+                                   src_tc(top.src_in + Fraction(fb) / rational_fps(fps) - top.tl_in),
                                    f"flash between {picture_name(before)} and {picture_name(after)}")))
     for _a, _o, text in sorted(events, key=lambda e: (e[0], e[1])):
         lines.append(text.rstrip())

@@ -70,7 +70,7 @@ from fcpxml.transcribe import transcribe  # noqa: F401  (patched by tests; see a
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
 
-__version__ = "0.41.0"
+__version__ = "0.41.1"
 
 server = Server("fcp-mcp-server", version=__version__)
 # Set after construction: the keyword arrived partway through 1.x, and both
@@ -2386,15 +2386,16 @@ def _shortest_on_screen(tl) -> str:
     from fcpxml import filtergraph as _fg
     from fcpxml import proofs as _pf
 
+    fps = tl.frame_rate or 24
     try:
-        runs = _pf.picture_runs(_fg.compile_timeline(tl))
+        runs = _pf.picture_runs(_fg.compile_timeline(tl), fps=fps)
     except Exception:  # noqa: BLE001 - a timeline the compiler cannot read has no picture to measure
         return "not measured"
     shown = [(b - a, i, a, layers) for i, (a, b, layers) in enumerate(runs) if layers]
     if not shown:
         return "nothing on screen"
     frames, i, a, layers = min(shown, key=lambda r: (r[0], r[1]))
-    nominal = max(1, int(round(tl.frame_rate)))
+    nominal = _pf.nominal_fps(fps)
     flash = frames < 6 and 0 < i < len(runs) - 1
     return (f"{frames}f ({_pf.picture_name(layers)}"
             f"{', flash at ' + _pf.frames_timecode(a, nominal) if flash else ''})")
@@ -2465,9 +2466,10 @@ def _proofs():
 def _duration_line(tl) -> str:
     """"00:00:30:04 (724f, 30.17s)": timecode and frames, as every proof prints it."""
     fps = tl.frame_rate or 24
-    nominal = max(1, int(round(fps)))
-    frames = int(round(tl.duration.seconds * fps))
-    return f"{_proofs().frames_timecode(frames, nominal)} ({frames}f, {format_duration(tl.duration.seconds)})"
+    proofs = _proofs()
+    seconds = tl.duration._exact_seconds
+    frames = proofs.frame_number(seconds, fps)
+    return f"{proofs.timecode(seconds, fps)} ({frames}f, {format_duration(tl.duration.seconds)})"
 
 
 def _all_markers(tl) -> list:
@@ -3035,7 +3037,7 @@ def _model_clip(tl, segment):
     """The parsed clip a compiled segment came from (spine or connected)."""
     from fcpxml import proofs as _pf
 
-    at = _pf.frame_of(segment.tl_in)
+    at = _pf.frame_number(segment.tl_in, tl.frame_rate)
     if segment.lane == 0:
         return next((c for c in tl.clips if c.start.frames == at and c.name == segment.label), None)
     return next((c for c in tl.connected_clips if c.lane == segment.lane and c.name == segment.label
@@ -3054,7 +3056,7 @@ def _media_frames(clip, fps):
     return _fr(src_in - origin, fps), _fr(end - src_out, fps), end
 
 
-def _picture_flash_fix(tl, graph, at, frames, run_before, run_after, fps) -> str:
+def _picture_flash_fix(tl, at, frames, run_before, run_after, fps) -> str:
     """How to close a flash in the picture, checked against the media: lead
     with what the handles allow, then the ripple and what it moves."""
     from fcpxml import proofs as _pf
@@ -3127,9 +3129,9 @@ def _flash_findings(tl):
         seen.add(f.start.frames)
         out.append((verdict, format_timecode(f.start), f"Flash frame: {f.clip_name} ({f.duration_frames}f)",
                     "Flash frames (short clips): `edit · fix_flash_frames` extends or removes them."))
-    graph = _fg.compile_timeline(tl)
-    nominal = max(1, int(round(tl.frame_rate)))
-    runs = _pf.picture_runs(graph)
+    fps = tl.frame_rate or 24
+    nominal = _pf.nominal_fps(fps)
+    runs = _pf.picture_runs(_fg.compile_timeline(tl), fps=fps)
     for i, (a, b2, layers) in enumerate(runs):
         frames = b2 - a
         if frames >= 6 or not layers or a in seen:
@@ -3138,7 +3140,7 @@ def _flash_findings(tl):
         after = runs[i + 1][2] if i + 1 < len(runs) else ()
         where = _pf.frames_timecode(a, nominal)
         between = (f" between {_pf.picture_name(before)} and {_pf.picture_name(after)}" if before and after else "")
-        fix = _picture_flash_fix(tl, graph, a, frames, before, after, tl.frame_rate) if before and after else None
+        fix = _picture_flash_fix(tl, a, frames, before, after, fps) if before and after else None
         out.append(("FAIL" if frames < 2 else "WARN", where,
                     f"Flash frame in the picture: {_pf.picture_name(layers)} shows for {frames}f{between}", fix))
     return out

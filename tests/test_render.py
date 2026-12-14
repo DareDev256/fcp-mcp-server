@@ -6,6 +6,7 @@ reads its own duration back off the artifact and compares it against the
 timeline's exact rational.
 """
 
+import json
 import shutil
 import subprocess
 from fractions import Fraction
@@ -50,6 +51,22 @@ def test_cache_dir_is_private(tmp_path, monkeypatch):
     assert directory.is_dir()
     assert (directory.stat().st_mode & 0o777) == 0o700
     assert (directory.parent.stat().st_mode & 0o777) == 0o700
+
+
+@pytest.mark.parametrize(("reported", "average", "expected"), [
+    ("60000/1001", "30000/1001", Fraction(60000, 1001)),
+    ("0/0", "30000/1001", Fraction(30000, 1001)),
+    ("0/0", "0/0", None),
+])
+def test_probe_source_falls_back_to_an_available_video_rate(tmp_path, monkeypatch, reported, average, expected):
+    source = tmp_path / "clip.mov"
+    source.touch()
+    monkeypatch.setattr(render.shutil, "which", lambda name: "/usr/bin/ffprobe")
+    data = {"streams": [{"codec_type": "video", "r_frame_rate": reported, "avg_frame_rate": average}]}
+    monkeypatch.setattr(render.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
+        cmd, 0, stdout=json.dumps(data),
+    ))
+    assert render.probe_source(str(source)).fps == expected
 
 
 def test_render_without_ffmpeg_names_what_is_missing(monkeypatch, tmp_path):

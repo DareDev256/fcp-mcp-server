@@ -68,6 +68,7 @@ class SourceInfo:
     """What a probe of the actual file found. Overrides the FCPXML's claims.
 
     ``duration`` is None for a still (it has no end) or when unmeasurable.
+    ``fps`` and ``frames`` describe the video stream when the probe reports them.
     """
 
     duration: Optional[Fraction] = None
@@ -76,6 +77,8 @@ class SourceInfo:
     still: bool = False
     has_video: bool = True
     has_audio: bool = False
+    fps: Optional[Fraction] = None
+    frames: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -137,7 +140,9 @@ class CompiledTransition:
     ``boundary`` is the index of the spine segment the transition follows: it
     joins ``spine[boundary]`` to ``spine[boundary + 1]``. ``start``/``end``
     are output frames; the transition occupies ``[start, end)`` and the cut
-    it straddles lies inside. ``kind`` is an ffmpeg xfade name.
+    it straddles lies inside. ``tl_in``/``tl_out`` are the same span in exact
+    timeline seconds, for counting it in the timeline's own frames. ``kind``
+    is an ffmpeg xfade name.
     """
 
     boundary: int
@@ -146,6 +151,8 @@ class CompiledTransition:
     name: str
     start: int = 0
     end: int = 0
+    tl_in: Fraction = Fraction(0)
+    tl_out: Fraction = Fraction(0)
 
 
 @dataclass(frozen=True)
@@ -416,6 +423,9 @@ def _place_transitions(
         if clipped[1] - clipped[0] < 1 or not clipped[0] <= _frame(cut) <= clipped[1]:
             note("its neighbours are too short to hold it")
             continue
+        # a side the clipping moved is only known on the output grid
+        tl_in = cut - lead if clipped[0] == start else Fraction(clipped[0], FPS)
+        tl_out = cut - lead + length if clipped[1] == end else Fraction(clipped[1], FPS)
         if clipped != (start, end):
             notes.append(
                 f"{name!r} at {float(at):.2f}s clipped to "
@@ -431,7 +441,7 @@ def _place_transitions(
         taken.add(index)
         compiled.append(CompiledTransition(
             boundary=index, kind=kind, duration=Fraction(end - start, FPS),
-            name=name, start=start, end=end,
+            name=name, start=start, end=end, tl_in=tl_in, tl_out=tl_out,
         ))
 
     compiled.sort(key=lambda c: c.boundary)
