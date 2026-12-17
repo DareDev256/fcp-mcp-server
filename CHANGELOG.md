@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Tests
+- **The 59.94p contact sheet is read back off its pixels, desktop and phone.** A second clip must print its start
+  and length in the timeline's own frames (`rec 00:00:06:00`, `420f`). Nothing checked a later clip's start
+  on the sheet at a rate other than 24 fps before. No output changes. By @AyushPaul26 (#81).
+
 ## [0.41.1] - 2026-12-14
 
 ### Fixed

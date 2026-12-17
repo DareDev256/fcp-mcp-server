@@ -1934,3 +1934,42 @@ def test_lengths_round_half_up_exactly():
     """A float's half-to-even printed 5.25 s as 5.2 on the sheet."""
     assert [proofs._seconds_label(Fraction(x)) for x in ("21/4", "19/4", "0", "125/2", "120")] == \
         ["5.3s", "4.8s", "0.0s", "1m02.5s", "2m00.0s"]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("layout", ["desktop", "phone"])
+def test_native_frame_labels_on_a_5994_contact_sheet(tmp_path, layout):
+    source = tmp_path / "native.mp4"
+    _ff("-f", "lavfi", "-i", "color=blue:s=96x54:r=60000/1001",
+        "-frames:v", "780", "-c:v", "libx264", "-threads", "1", str(source))
+    path = tmp_path / "native.fcpxml"
+    path.write_text(f"""<fcpxml version="1.11">
+  <resources>
+    <format id="r1" frameDuration="1001/60000s" width="96" height="54"/>
+    <asset id="r2" start="0s" duration="780780/60000s" hasVideo="1" format="r1">
+      <media-rep kind="original-media" src="{source.as_uri()}"/>
+    </asset>
+  </resources>
+  <library><event name="Test"><project name="Native timing">
+    <sequence format="r1" duration="780780/60000s" tcStart="0s" tcFormat="NDF">
+      <spine>
+        <asset-clip name="First" ref="r2" offset="0s" start="0s" duration="360360/60000s"/>
+        <asset-clip name="Second" ref="r2" offset="360360/60000s" start="360360/60000s" duration="420420/60000s"/>
+      </spine>
+    </sequence>
+  </project></event></library>
+</fcpxml>""")
+    tl = FCPXMLParser().parse_file(str(path)).timelines[0]
+    graph = filtergraph.compile_timeline(tl)
+    sheet = proofs.contact_sheet(tl, graph, tmp_path, layout=layout, filepath=str(path))
+    png, raster = rs.load(sheet["pages"][0]), sheet["rasters"][0]
+    assert tl.duration.frames == 780
+    assert graph.total_frames == 312  # the render clock must not change
+    assert [(cell.start, cell.frames) for cell in sheet["cells"]] == [(0, 360), (360, 420)]
+    assert [_read(png, r) for r in _runs(raster, r"rec \d\d:\d\d:\d\d:\d\d")] == [
+        "rec 00:00:00:00", "rec 00:00:06:00",
+    ]
+    assert [_read(png, r) for r in _runs(raster, r"(?:360|420)f")] == ["360f", "420f"]
+    head = " ".join(_read(png, r) for r in raster.runs if r.y < sheet["geometry"]["head_h"])
+    assert "00:00:13:00" in head
+    assert "00:00:05:12" not in head
