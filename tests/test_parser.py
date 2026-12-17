@@ -377,6 +377,17 @@ def test_asset_no_src_no_media_rep():
     assert parser.resources.get('r2', {}).get('src') == ''
 
 
+def test_clip_uses_original_media_when_proxy_is_listed_first():
+    asset_xml = (
+        '<asset id="r2" name="A" start="0s" duration="100s" hasVideo="1" format="r1">'
+        '<media-rep kind="proxy-media" src="file:///proxy.mov"/>'
+        '<media-rep kind="original-media" src="file:///original.mov"/>'
+        '</asset>'
+    )
+    project = FCPXMLParser().parse_string(_fcpxml(CLIP_A, asset_xml))
+    assert project.primary_timeline.clips[0].media_path == 'file:///original.mov'
+
+
 def test_zero_denominator_frame_duration_raises():
     """frameDuration with zero denominator must raise, not silently set fps=0."""
     xml = _fcpxml(CLIP_A, ASSET_R2, frame_dur="1/0s")

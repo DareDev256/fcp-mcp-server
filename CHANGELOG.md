@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- FCPXML parsing uses the original media path when a proxy is listed first, so editors' previews and exports can reference the original footage.
+
 ### Tests
 - **The 59.94p contact sheet is read back off its pixels, desktop and phone.** A second clip must print its start
   and length in the timeline's own frames (`rec 00:00:06:00`, `420f`). Nothing checked a later clip's start

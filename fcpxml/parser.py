@@ -202,9 +202,14 @@ class FCPXMLParser:
 
         for asset in resources.findall('asset'):
             asset_id = asset.get('id', '')
+            reps = asset.findall('media-rep')
+            media_rep = next(
+                (rep for rep in reps if rep.get('kind', 'original-media') == 'original-media'),
+                reps[0] if reps else None,
+            )
             self.resources[asset_id] = {
                 'id': asset_id, 'name': asset.get('name', ''),
-                'src': asset.get('src', '') or (media_rep.get('src', '') if (media_rep := asset.find('media-rep')) is not None else ''),
+                'src': asset.get('src', '') or (media_rep.get('src', '') if media_rep is not None else ''),
                 'start': asset.get('start', '0s'),
                 'duration': asset.get('duration', '0s'),
                 'format': asset.get('format', ''),
