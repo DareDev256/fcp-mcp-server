@@ -4245,6 +4245,10 @@ async def handle_reformat_timeline(arguments: dict) -> Sequence[TextContent]:
 from tools import clip_edits as _clip_edit_tools  # noqa: E402
 from tools import keyframes as _keyframe_tools  # noqa: E402
 from tools import retime as _retime_tools  # noqa: E402
+from tools.captions import (  # noqa: E402
+    handle_captions_to_srt,
+    handle_transcript_to_captions,
+)
 from tools.clip_edits import (  # noqa: E402
     handle_copy_filters,
     handle_edit_markers,
@@ -4571,6 +4575,8 @@ TOOL_HANDLERS = {
     "edit_by_transcript": handle_edit_by_transcript,
     "remove_filler_words": handle_remove_filler_words,
     "transcript_pack": handle_transcript_pack,
+    "transcript_to_captions": handle_transcript_to_captions,
+    "captions_to_srt": handle_captions_to_srt,
     "detect_beats": handle_detect_beats,
     "detect_silence_candidates": handle_detect_silence_candidates,
     "remove_silence_candidates": handle_remove_silence_candidates,
@@ -4668,13 +4674,10 @@ TOOL_GROUPS: dict[str, dict] = {
         ],
     },
     "transcript": {
-        "description": (
-            "Transcribe source media locally and edit the timeline by what was "
-            "SAID rather than by timecode. Also removes filler words."
-        ),
+        "description": "Transcribe, edit by speech, and caption.",
         "actions": [
             "transcribe_media", "edit_by_transcript", "remove_filler_words",
-            "transcript_pack",
+            "transcript_pack", "transcript_to_captions", "captions_to_srt",
         ],
     },
     "deliver": {
