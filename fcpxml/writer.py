@@ -2641,14 +2641,17 @@ class FCPXMLModifier:
 
     def _spine_span(self, spine: ET.Element) -> 'TimeValue':
         """First start to last end of the spine's own elements (titles and
-        gaps included: they take storyline time)."""
+        gaps included: they take storyline time). A transition takes none: it
+        overlaps the clips either side, and one written with no offset would
+        otherwise count from 0s and stretch a timecoded spine by an hour."""
         starts, ends = [], []
         for child in spine:
-            if child.get('offset') is None or child.get('duration') is None:
+            duration = child.get('duration')
+            if duration is None or child.tag == 'transition':
                 continue
-            start = self._parse_time(child.get('offset'))
+            start = self._parse_time(child.get('offset', '0s'))
             starts.append(start)
-            ends.append(start + self._parse_time(child.get('duration')))
+            ends.append(start + self._parse_time(duration))
         if not starts:
             return TimeValue.zero()
         return max(ends) - min(starts)
@@ -3557,10 +3560,19 @@ class FCPXMLModifier:
 
         # Get spine and calculate insert position
         spine = self._get_spine()
+        sequence = self._sequence_of(spine)
         spine_children = list(spine)
-        target_offset, insert_index = self._resolve_insert_position(
-            position, spine_children
-        )
+        # The spine's origin, not 0s: a timecoded spine starts at its first
+        # item (01:00:00:00 for most cameras), an empty one at the sequence's
+        # tcStart. 'end' of an empty spine is the same point.
+        if position == 'start' or (position == 'end' and not spine_children):
+            first = next((child for child in spine_children if child.tag != 'transition'), None)
+            start = sequence.get('tcStart', '0s') if sequence is not None else '0s'
+            if first is not None:
+                start = first.get('offset', '0s')
+            target_offset, insert_index = self._parse_time(start), 0
+        else:
+            target_offset, insert_index = self._resolve_insert_position(position, spine_children)
 
         # Build extra attrs — include format from first available format,
         # or the file's own when it came in by src (as gen's insert does)
@@ -3582,7 +3594,6 @@ class FCPXMLModifier:
         # (Final Cut's own exports often declare a frame or two more) keeps it.
         # Read before the insert: _ripple_from_index alone can't tell, because by
         # then the new clip already overlaps the next one.
-        sequence = self._sequence_of(spine)
         old_span = self._spine_span(spine)
         old_seq = self._parse_time(sequence.get('duration', '0s')) if sequence is not None else None
 
@@ -4143,7 +4154,7 @@ class FCPXMLModifier:
     }
 
     def reformat_resolution(self, width: int, height: int) -> None:
-        """Change the timeline format to a new resolution.
+        """Change each project timeline format to a new resolution.
 
         Updates the format resource dimensions. FCP handles spatial
         conforming (letterbox/pillarbox) on import.
@@ -4152,15 +4163,15 @@ class FCPXMLModifier:
             width: Target width in pixels
             height: Target height in pixels
         """
-        # The project's sequence: './/sequence' finds a compound clip's in
-        # <resources> first, and with its own format the project kept its size.
-        sequence = self.root.find('.//project/sequence')
-        if sequence is None:
-            sequence = self.root.find('.//sequence')
-        target = sequence.get('format') if sequence is not None else None
+        sequences = self.root.findall('.//project/sequence')
+        if not sequences:
+            fallback = self.root.find('.//sequence')
+            if fallback is not None:
+                sequences.append(fallback)
+        targets = {format_id for sequence in sequences if (format_id := sequence.get('format'))}
         for fmt in self.root.findall('.//format'):
-            if target and fmt.get('id') != target:
-                continue  # a source's own format (another size or rate) is left alone
+            if targets and fmt.get('id') not in targets:
+                continue
             fmt.set('width', str(width))
             fmt.set('height', str(height))
             name = self._video_format_name(width, height, fmt.get('frameDuration'))
