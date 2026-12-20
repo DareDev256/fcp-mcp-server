@@ -82,6 +82,22 @@ def svg(glyphs: bool = True) -> str:
     )
 
 
+def plugin_icon() -> None:
+    """The plugin listing icon (Claude Code and Codex marketplaces): the same
+    red mark at 1024 px, written to .claude-plugin/icon.png. Kept out of
+    main() so making the icon never re-renders the frozen 400 px files."""
+    from playwright.sync_api import sync_playwright
+
+    out = REPO / ".claude-plugin" / "icon.png"
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": SIZE, "height": SIZE}, device_scale_factor=1024 / SIZE)
+        page.set_content(f'<html><body style="margin:0;background:transparent">{svg()}</body></html>')
+        page.screenshot(path=str(out), omit_background=True)
+        browser.close()
+    print(".claude-plugin/icon.png")
+
+
 def main() -> None:
     from playwright.sync_api import sync_playwright
 
@@ -99,4 +115,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    plugin_icon() if sys.argv[1:] == ["icon"] else main()

@@ -1,0 +1,36 @@
+{
+  "name": "fcpxml-mcp",
+  "description": "AI tools for Final Cut Pro: read, edit and generate real timelines (FCPXML) from a conversation. Quality control, batch edits, markers, rough cuts, transcript editing and exports, with an operation journal and undo.",
+  "author": {
+    "name": "James Olusoga",
+    "url": "https://github.com/DareDev256"
+  },
+  "homepage": "https://github.com/DareDev256/fcp-mcp-server",
+  "repository": "https://github.com/DareDev256/fcp-mcp-server",
+  "license": "MIT",
+  "keywords": [
+    "final-cut-pro",
+    "fcpxml",
+    "video-editing",
+    "post-production",
+    "nle",
+    "macos",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "fcp-mcp-server",
+    "shortDescription": "Drive Final Cut Pro timelines from coding agents",
+    "longDescription": "Reads and writes FCPXML, so it needs no Final Cut plugin and never patches the app. Ask for a health check, flash-frame fixes, chapter markers from a transcript, a rough cut, or an export for Premiere or Resolve; every write is journaled and can be undone. Export a project from Final Cut (File > Export XML) and point FCP_PROJECTS_DIR at its folder.",
+    "category": "development",
+    "developerName": "James Olusoga",
+    "websiteURL": "https://github.com/DareDev256/fcp-mcp-server",
+    "supportURL": "https://github.com/DareDev256/fcp-mcp-server/issues",
+    "defaultPrompt": [
+      "Run a health check on my latest Final Cut project and fix the flash frames.",
+      "Add chapter markers to this timeline from its transcript.",
+      "Build a 60-second rough cut from the Interview clips."
+    ]
+  }
+}

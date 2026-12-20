@@ -1,0 +1,20 @@
+{
+  "name": "fcp-mcp-server",
+  "interface": {
+    "displayName": "fcp-mcp-server"
+  },
+  "plugins": [
+    {
+      "name": "fcpxml-mcp",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "development"
+    }
+  ]
+}

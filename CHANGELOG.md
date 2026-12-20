@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+- **Install as a plugin in Claude Code or Codex.** `.claude-plugin/marketplace.json` and
+  `.agents/plugins/marketplace.json` make this repo a one-plugin marketplace, and `.codex-plugin/plugin.json`
+  describes the plugin to Codex (the server from `.mcp.json` plus the `skills/` folder). The listing icon is
+  `.claude-plugin/icon.png`, drawn by `scripts/logo.py icon` from the same mark as the logo. The README's Install
+  section has both commands and the Glama listing.
+- **A Simplified Chinese README** (`README.zh-CN.md`): install, use, what it does, safety and compatibility, for editors
+  who read Chinese. The English README stays the full reference.
+
 Fixes to the exports for other editors. None of these outputs has been imported into Premiere,
 Resolve or another NLE yet; they are checked against the files themselves.
 
