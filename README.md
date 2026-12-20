@@ -98,6 +98,13 @@ operation is its `action` (`find.find_footage` is the `find` tool with `"action"
 
 More prompts, and the chain of calls behind each one: [docs/TOOLS.md](docs/TOOLS.md#prompt-cookbook).
 
+## New in 0.42.0
+
+A proxy listed before the original no longer stands in for your footage: clips read the original's path, and
+`relink_media` moves both. Found by [@HeyImBG](https://github.com/HeyImBG). `insert_clip` at the start keeps a
+timecoded spine's origin, and `reformat_timeline` resizes every project in the file. Details in
+[CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.41.1
 
 Frame counts and timecodes on timelines that are not 24 fps: a 13-second 59.94p clip now reads `780f` and

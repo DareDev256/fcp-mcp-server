@@ -71,6 +71,20 @@ _UNDRAWN_VISUAL_TAGS = (
 )
 
 
+def original_media_rep(asset: ET.Element) -> Optional[ET.Element]:
+    """The ``<media-rep>`` that points at an asset's own footage, or None.
+
+    An asset can list a proxy before its original (#83). The DTD defaults
+    ``kind`` to ``original-media``, so a rep without one counts as the
+    original. With no original at all, the first rep stands in.
+    """
+    reps = asset.findall('media-rep')
+    return next(
+        (rep for rep in reps if rep.get('kind', 'original-media') == 'original-media'),
+        reps[0] if reps else None,
+    )
+
+
 class FCPXMLParser:
     """Parser for Final Cut Pro FCPXML files. Supports versions 1.8 - 1.14.
 
@@ -202,11 +216,7 @@ class FCPXMLParser:
 
         for asset in resources.findall('asset'):
             asset_id = asset.get('id', '')
-            reps = asset.findall('media-rep')
-            media_rep = next(
-                (rep for rep in reps if rep.get('kind', 'original-media') == 'original-media'),
-                reps[0] if reps else None,
-            )
+            media_rep = original_media_rep(asset)
             self.resources[asset_id] = {
                 'id': asset_id, 'name': asset.get('name', ''),
                 'src': asset.get('src', '') or (media_rep.get('src', '') if media_rep is not None else ''),

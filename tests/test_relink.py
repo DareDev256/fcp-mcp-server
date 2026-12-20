@@ -141,3 +141,44 @@ async def test_handler_relink_no_match(project_file):
 
 def test_relink_registered_in_dispatch():
     assert "relink_media" in server.TOOL_HANDLERS
+
+
+PROXY_FIRST_XML = RELINK_XML.replace(
+    '<media-rep kind="original-media" src="file:///Volumes/OldDrive/Media/My%20Footage/interview.mov"/>',
+    '<media-rep kind="proxy-media" src="file:///Volumes/OldDrive/Media/Proxies/interview.mov"/>'
+    '<media-rep kind="original-media" src="file:///Volumes/OldDrive/Media/My%20Footage/interview.mov"/>',
+)
+
+
+def test_proxy_listed_first_reads_and_relinks_the_original(tmp_path):
+    """A proxy listed before the original (#83): the modifier reads the original's
+    path, and a relink moves both reps, not only the first."""
+    f = tmp_path / "proxy_first.fcpxml"
+    f.write_text(PROXY_FIRST_XML)
+    modifier = FCPXMLModifier(str(f))
+    assert modifier.resources["r2"]["src"].endswith("/My%20Footage/interview.mov")
+
+    result = modifier.relink_media("/Volumes/OldDrive/Media", "/Volumes/NewDrive/Footage")
+
+    reps = {rep.get("kind"): rep.get("src") for rep in modifier.root.iter("media-rep")}
+    assert reps == {
+        "proxy-media": "file:///Volumes/NewDrive/Footage/Proxies/interview.mov",
+        "original-media": "file:///Volumes/NewDrive/Footage/My%20Footage/interview.mov",
+    }
+    assert modifier.resources["r2"]["src"] == reps["original-media"]
+    assert result["relinked"] == 3
+
+
+def test_relink_index_agrees_with_a_reload(project_file, tmp_path):
+    """An asset carrying both src and reps: after a relink the in-memory index
+    names the file a fresh load of the saved file would."""
+    f = tmp_path / "mixed.fcpxml"
+    f.write_text(PROXY_FIRST_XML.replace(
+        '<asset id="r2" name="Interview" start="0s" duration="100s">',
+        '<asset id="r2" name="Interview" src="/Volumes/Legacy/interview.mov" start="0s" duration="100s">',
+    ))
+    modifier = FCPXMLModifier(str(f))
+    modifier.relink_media("/Volumes/OldDrive/Media", "/Volumes/NewDrive/Footage")
+    out = tmp_path / "relinked.fcpxml"
+    modifier.save(str(out))
+    assert modifier.resources["r2"]["src"] == FCPXMLModifier(str(out)).resources["r2"]["src"]

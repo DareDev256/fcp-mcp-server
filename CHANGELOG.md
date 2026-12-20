@@ -2,12 +2,25 @@
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-19
+
 ### Fixed
-- FCPXML parsing uses the original media path when a proxy is listed first, so editors' previews and exports can reference the original footage.
-- **`insert_clip` respects the spine's starting offset.** Inserting at the start keeps the sequence duration
-  and rippled offsets correct for timecoded spines and for clips with an implicit zero offset.
-- **`reformat_timeline` resizes every project's sequence format.** Compound and source formats with distinct
-  IDs retain their original dimensions.
+- **A proxy listed before the original no longer stands in for the footage.** An `<asset>` can list
+  `<media-rep kind="proxy-media">` ahead of `kind="original-media"`. The parser and the writer took the first rep,
+  so clips reported the proxy's path, and `relink_media` moved only the proxy and left the original pointing at
+  the old folder. The original is read now (a rep with no `kind` counts, as the DTD says; with no original the
+  first rep still stands in), and a relink moves every rep. Found and first fixed by @HeyImBG (#83).
+- **`insert_clip` at the start keeps the spine's origin.** On a spine that starts at 01:00:00:00, or whose first
+  clip declares no offset, a one-second clip inserted at the start went to 0s and the sequence grew by the gap
+  (`108332/30s` or `632/30s` where `332/30s` was right). It now goes where the spine starts and the sequence grows
+  by the clip. The end of an empty timecoded spine is its `tcStart` too, and a transition written with no offset
+  no longer stretches a timecoded sequence by an hour when a ripple measures the spine (#79).
+- **`reformat_timeline` resizes every project in the file**, not only the first. A compound clip's or a source's
+  own format is still left alone (#79).
+
+### Changed
+- **CI: the Publish workflow reads the repo and nothing more** unless a job asks for more (`permissions:
+  contents: read` at the top). Clears two code scanning warnings. No package change.
 
 ### Tests
 - **The 59.94p contact sheet is read back off its pixels, desktop and phone.** A second clip must print its start

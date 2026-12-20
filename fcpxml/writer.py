@@ -49,6 +49,7 @@ from .models import (
     ValidationIssue,
     ValidationIssueType,
 )
+from .parser import original_media_rep
 from .rational import (
     fcp_frame_rate_name,
     format_seconds,
@@ -1195,10 +1196,11 @@ class FCPXMLModifier:
 
         for asset in self.root.findall('.//asset'):
             asset_id = asset.get('id', '')
+            rep = original_media_rep(asset)
             self.resources[asset_id] = {
                 'id': asset_id,
                 'name': asset.get('name', ''),
-                'src': asset.get('src', '') or (asset.find('media-rep').get('src', '') if asset.find('media-rep') is not None else ''),
+                'src': asset.get('src', '') or (rep.get('src', '') if rep is not None else ''),
                 'start': asset.get('start', '0s'),
                 'duration': asset.get('duration', '0s'),
                 'element': asset
@@ -2262,10 +2264,10 @@ class FCPXMLModifier:
         changes = []
         for asset_id, info in self.resources.items():
             elem = info['element']
+            # Every rep moves with the folder: a proxy listed before the
+            # original used to be the only one relinked (#83).
             targets = [(elem, elem.get('src'))]
-            media_rep = elem.find('media-rep')
-            if media_rep is not None:
-                targets.append((media_rep, media_rep.get('src')))
+            targets += [(rep, rep.get('src')) for rep in elem.findall('media-rep')]
 
             for node, old_src in targets:
                 if not old_src:
@@ -2278,7 +2280,9 @@ class FCPXMLModifier:
                 new_src = 'file://' + quote(new_path) if was_url else new_path
                 if not dry_run:
                     node.set('src', new_src)
-                    info['src'] = new_src
+                    # The same pick the index makes on load: asset@src, then the original rep.
+                    rep = original_media_rep(elem)
+                    info['src'] = elem.get('src', '') or (rep.get('src', '') if rep is not None else '')
                 changes.append({
                     'asset': info.get('name') or asset_id,
                     'old': old_src,

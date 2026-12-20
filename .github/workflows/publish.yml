@@ -12,6 +12,9 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # Re-run the suite against the tag rather than trusting the run from whatever
   # commit main was on. A tag can point anywhere.
