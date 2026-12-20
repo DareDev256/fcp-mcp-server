@@ -2641,11 +2641,13 @@ class FCPXMLModifier:
 
     def _spine_span(self, spine: ET.Element) -> 'TimeValue':
         """First start to last end of the spine's own elements (titles and
-        gaps included: they take storyline time)."""
+        gaps included: they take storyline time). A transition takes none: it
+        overlaps the clips either side, and one written with no offset would
+        otherwise count from 0s and stretch a timecoded spine by an hour."""
         starts, ends = [], []
         for child in spine:
             duration = child.get('duration')
-            if duration is None:
+            if duration is None or child.tag == 'transition':
                 continue
             start = self._parse_time(child.get('offset', '0s'))
             starts.append(start)
@@ -3560,8 +3562,11 @@ class FCPXMLModifier:
         spine = self._get_spine()
         sequence = self._sequence_of(spine)
         spine_children = list(spine)
-        if position == 'start':
-            first = next((child for child in spine_children if 'duration' in child.attrib), None)
+        # The spine's origin, not 0s: a timecoded spine starts at its first
+        # item (01:00:00:00 for most cameras), an empty one at the sequence's
+        # tcStart. 'end' of an empty spine is the same point.
+        if position == 'start' or (position == 'end' and not spine_children):
+            first = next((child for child in spine_children if child.tag != 'transition'), None)
             start = sequence.get('tcStart', '0s') if sequence is not None else '0s'
             if first is not None:
                 start = first.get('offset', '0s')
