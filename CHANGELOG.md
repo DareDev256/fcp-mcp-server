@@ -10,7 +10,8 @@ Resolve or another NLE yet; they are checked against the files themselves.
   01:00:00:00 clock asked for second 3630. They now count from the start of the file; a still starts
   at 0. A start earlier than the file's own is written as 0 and named in the reply.
 - **FCP7 XML `<file>` held only `<pathurl>`.** It now has an `id`, name and rate, plus duration and
-  timecode when the asset declares them; later uses of the same file refer to it by `id`.
+  timecode when the asset declares them; later uses of the same file refer to it by `id`. A use inside a
+  compound, which knows only the path, gets its own id, so it cannot leave a later direct use undescribed.
 - **The Resolve export broke compound clips.** `flatten_compounds` renamed `<ref-clip>` to
   `<asset-clip>` while it still pointed at the compound, so the file was invalid and the contents
   were lost. Compounds are now kept as written. Flattening is not implemented, and the reply says so.

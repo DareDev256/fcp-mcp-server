@@ -146,17 +146,24 @@ def omitted_from_file(filepath: str, timeline: Timeline, target: str) -> List[st
 def _add_xmeml_file(clipitem: ET.Element, clip_data: Dict[str, Any],
                     frame_rate: float, files: Dict[str, str]):
     """The clipitem's ``<file>``: described in full the first time a path is
-    used, then referred to by id, which is how xmeml shares one file."""
+    used, then referred to by id, which is how xmeml shares one file.
+
+    A use with no MediaRef (inside a compound) knows only the path, so it
+    shares an id with other such uses and never with a direct use: claimed
+    first, it would leave the file's rate, length and clock unwritten for
+    every later direct use, which only points at the id.
+    """
     path = clip_data['media_path']
-    known = files.get(path)
+    media = clip_data.get('media')
+    key = path if media is not None else f"{path}\0no-media"
+    known = files.get(key)
     file_id = known or f"file-{len(files) + 1}"
     file_elem = ET.SubElement(clipitem, 'file')
     file_elem.set('id', file_id)
     if known:
         return
-    files[path] = file_id
+    files[key] = file_id
 
-    media = clip_data.get('media')
     rate_of_file = (media.rate if media is not None and media.rate else frame_rate)
     timebase = str(nominal_fps(rate_of_file))
     ntsc = 'TRUE' if is_ntsc_rate(rate_of_file) else 'FALSE'

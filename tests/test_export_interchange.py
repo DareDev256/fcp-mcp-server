@@ -170,6 +170,24 @@ class TestXmemlFileElement:
             assert len(uses[0]) > 0
             assert all(len(again) == 0 for again in uses[1:])
 
+    def test_a_compound_first_does_not_take_the_files_description(self, tmp_path):
+        """A compound using a file before a direct use knows only its path. The
+        direct use still describes the file in full (Codex review of #84)."""
+        xml = COMPOUND.replace(
+            '<spine><ref-clip ref="m1" name="Nest" offset="0s" start="2s" duration="4s"/></spine>',
+            '<spine><ref-clip ref="m1" name="Nest" offset="0s" start="2s" duration="4s"/>'
+            '<asset-clip ref="a2" name="DIRECT" offset="4s" start="0s" duration="2s"/></spine>',
+        ).replace('<sequence format="r1" duration="4s">', '<sequence format="r1" duration="6s">')
+        root, _ = _xmeml(tmp_path, xml)
+        direct = _items(root, "DIRECT")[0].find("file")
+        assert direct.findtext("duration") == str(60 * 24)
+        assert direct.findtext("timecode/string") == "00:00:00:00"
+        by_id = {}
+        for file in root.iter("file"):
+            by_id.setdefault(file.get("id"), []).append(file)
+        for uses in by_id.values():
+            assert len(uses[0]) > 0 and all(len(again) == 0 for again in uses[1:])
+
     def test_a_files_own_rate_is_written_not_the_sequences(self, tmp_path):
         xml = PLAIN_CUT.replace(
             "<asset ", '<format id="r9" frameDuration="1001/30000s" width="1280" height="720"/><asset ', 1
