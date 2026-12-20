@@ -103,7 +103,7 @@ The beat JSON format expects an array of timestamps in seconds:
 **Tool chain:** `deliver:export_resolve_xml` + `deliver:export_fcp7_xml`
 
 **What changes in each export:**
-- **Resolve (FCPXML v1.9):** Compound clips flattened, unsupported attributes stripped, simpler element tree
+- **Resolve (FCPXML v1.9):** Unsupported attributes stripped; compound clips are kept (not flattened) and the reply names them
 - **FCP7 XMEML:** Spine-based model converted to track-based model — primary storyline becomes Track 0, connected clip lanes map to higher tracks
 
 ---

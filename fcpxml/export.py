@@ -8,12 +8,16 @@ Supports:
 import copy
 import xml.etree.ElementTree as ET
 from fractions import Fraction
-from typing import Any, Dict, List
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-from .models import timeline_position
+from .media_clock import drop_per_minute, smpte_label
+from .media_intel import file_in_point, media_src_to_path
+from .models import MARKER_XML_TAGS, Timeline, timeline_position
 from .parser import FCPXMLParser
 from .rational import is_ntsc_rate, nominal_fps, rational_fps
-from .safe_xml import serialize_xml
+from .safe_xml import safe_parse, serialize_xml
+from .words import plural
 from .writer import _sanitize_xml_value
 
 
@@ -33,6 +37,162 @@ def _seconds_at(item) -> float:
     return at.seconds if at is not None else 0
 
 
+# Spine items the timeline model keeps only as time, so no export writes them.
+# Titles and captions are reported on their own line.
+_UNWRITTEN_SPINE_TAGS = ('audio', 'audition', 'live-drawing')
+
+
+def _primary_sequence(root: ET.Element) -> Optional[ET.Element]:
+    """The sequence of the project the parser reads as the primary timeline."""
+    projects = root.findall('.//library/event/project') or root.findall('.//project')
+    for project in projects:
+        sequence = project.find('sequence')
+        if sequence is not None:
+            return sequence
+    return None
+
+
+def _named(elements: list) -> str:
+    """Up to five element names, for a line that says which clips to check."""
+    names = [_sanitize_xml_value(e.get('name') or e.tag, 80) for e in elements]
+    more = f", and {len(names) - 5} more" if len(names) > 5 else ""
+    return ", ".join(names[:5]) + more
+
+
+def omitted_from(root: ET.Element, timeline: Timeline, target: str) -> List[str]:
+    """What the FCPXML holds that a cuts-only export (``xmeml`` or ``edl``)
+    does not carry, one line per kind. Empty when nothing is lost that this
+    function knows of; it is not a proof of a lossless export."""
+    sequence = _primary_sequence(root)
+    if sequence is None:
+        return []
+    elements = list(sequence.iter())
+
+    def tagged(*tags: str) -> list:
+        return [e for e in elements if e.tag in tags]
+
+    lines = []
+    if found := tagged('transition'):
+        lines.append(f"{plural(len(found), 'transition')}: written as straight cuts.")
+    if found := tagged(*MARKER_XML_TAGS):
+        lines.append(f"{plural(len(found), 'marker')} (chapter and to-do markers included).")
+    if found := tagged('keyword'):
+        lines.append(f"{plural(len(found), 'keyword range')}.")
+    if found := [e for e in elements if e.find('timeMap') is not None]:
+        lines.append(
+            f"{plural(len(found), 'speed change')}: {_named(found)}. Written at 100% over the "
+            f"same timeline length; source in/out are not mapped through the retime, so check "
+            f"those frames."
+        )
+    if found := tagged('title', 'caption'):
+        how = ("no title or caption text is written" if target == 'xmeml'
+               else "no title or caption is written")
+        lines.append(f"{plural(len(found), 'title or caption', 'titles or captions')}: {how}.")
+    unwritten = [
+        child for spine in tagged('spine') for child in spine
+        if child.get('lane') is None and child.tag in _UNWRITTEN_SPINE_TAGS
+    ]
+    unwritten += [e for e in tagged('audition', 'live-drawing')
+                  if e.get('lane') is not None]
+    if unwritten:
+        lines.append(f"{plural(len(unwritten), 'storyline item')} not written at all: {_named(unwritten)}.")
+    if found := tagged('ref-clip', 'mc-clip', 'sync-clip', 'clip'):
+        lines.append(
+            f"{plural(len(found), 'compound, multicam or container clip')}: {_named(found)}. "
+            f"Contents are not inlined; each is missing or stands as one clip on the first "
+            f"file inside it, with unverified source in/out."
+        )
+    if found := [e for e in elements
+                 if e.tag.startswith(('adjust-', 'filter-'))]:
+        kinds = ", ".join(sorted({e.tag for e in found}))
+        lines.append(f"{plural(len(found), 'effect or adjustment', 'effects or adjustments')}: {kinds}.")
+
+    if target == 'edl':
+        lines.append("Audio: every event is video only (V); no audio events or levels.")
+        if connected := [c for c in timeline.connected_clips if c.media_path]:
+            lines.append(
+                f"{plural(len(connected), 'connected clip')}: lanes are flattened onto the one V "
+                f"track, so record times overlap."
+            )
+        if off := [c for c in timeline.media_clips() if not c.enabled]:
+            lines.append(f"{plural(len(off), 'disabled clip')}: written as ordinary events.")
+    else:
+        if upper := [c for c in timeline.connected_clips
+                     if c.lane > 0 and c.media_path and (c.media is None or c.media.has_audio)]:
+            lines.append(f"Audio of {plural(len(upper), 'connected clip')} on upper lanes.")
+        if timeline.clips and any(c.lane < 0 for c in timeline.connected_clips):
+            lines.append(
+                "The primary storyline audio: with audio on lower lanes, only those lanes get "
+                "audio tracks."
+            )
+    return lines
+
+
+def omission_section(lines: List[str]) -> str:
+    """The reply block naming what an export left out, '' when nothing is."""
+    if not lines:
+        return ""
+    return "\n\n**Not carried into this file**:\n" + "\n".join(f"- {line}" for line in lines)
+
+
+def omitted_from_file(filepath: str, timeline: Timeline, target: str) -> List[str]:
+    """:func:`omitted_from` for a ``.fcpxml`` file or ``.fcpxmld`` bundle."""
+    path = Path(filepath)
+    if path.suffix == '.fcpxmld':
+        path = path / 'Info.fcpxml'
+    return omitted_from(safe_parse(str(path)).getroot(), timeline, target)
+
+
+def _add_xmeml_file(clipitem: ET.Element, clip_data: Dict[str, Any],
+                    frame_rate: float, files: Dict[str, str]):
+    """The clipitem's ``<file>``: described in full the first time a path is
+    used, then referred to by id, which is how xmeml shares one file.
+
+    A use with no MediaRef (inside a compound) knows only the path, so it
+    shares an id with other such uses and never with a direct use: claimed
+    first, it would leave the file's rate, length and clock unwritten for
+    every later direct use, which only points at the id.
+    """
+    path = clip_data['media_path']
+    media = clip_data.get('media')
+    key = path if media is not None else f"{path}\0no-media"
+    known = files.get(key)
+    file_id = known or f"file-{len(files) + 1}"
+    file_elem = ET.SubElement(clipitem, 'file')
+    file_elem.set('id', file_id)
+    if known:
+        return
+    files[key] = file_id
+
+    rate_of_file = (media.rate if media is not None and media.rate else frame_rate)
+    timebase = str(nominal_fps(rate_of_file))
+    ntsc = 'TRUE' if is_ntsc_rate(rate_of_file) else 'FALSE'
+
+    def add_rate(parent: ET.Element):
+        rate = ET.SubElement(parent, 'rate')
+        ET.SubElement(rate, 'timebase').text = timebase
+        ET.SubElement(rate, 'ntsc').text = ntsc
+
+    name = Path(media_src_to_path(path)).name or clip_data['name']
+    ET.SubElement(file_elem, 'name').text = _sanitize_xml_value(name, 512)
+    ET.SubElement(file_elem, 'pathurl').text = _sanitize_xml_value(path, 2048)
+    add_rate(file_elem)
+    # No MediaRef (a compound or multicam) means the file's length and clock
+    # are unknown, and a still has neither: say nothing rather than guess.
+    if media is None or media.still:
+        return
+    if media.duration:
+        ET.SubElement(file_elem, 'duration').text = str(_to_frames(media.duration, rate_of_file))
+    exact = rational_fps(rate_of_file)
+    frames = round(Fraction(media.origin) * exact)
+    drop = media.drop_frame and bool(drop_per_minute(exact))
+    timecode = ET.SubElement(file_elem, 'timecode')
+    add_rate(timecode)
+    ET.SubElement(timecode, 'string').text = smpte_label(frames, exact, drop=drop)
+    ET.SubElement(timecode, 'frame').text = str(frames)
+    ET.SubElement(timecode, 'displayformat').text = 'DF' if drop else 'NDF'
+
+
 class DaVinciExporter:
     """Export FCPXML in formats compatible with other NLEs."""
 
@@ -43,7 +203,8 @@ class DaVinciExporter:
             source_path: Path to the source FCPXML file
         """
         self.source_path = source_path
-        from .safe_xml import safe_parse
+        # What the last export left out, one line each, for the reply.
+        self.omitted: List[str] = []
         self.tree = safe_parse(source_path)
         self.root = self.tree.getroot()
         self.parser = FCPXMLParser()
@@ -55,12 +216,14 @@ class DaVinciExporter:
 
         Strips features that cause Resolve import issues:
         - Downgrades version to 1.9
-        - Optionally flattens compound clips
         - Removes unsupported attributes
+
+        Compound clips are kept as ``<ref-clip>``. Inlining their contents is
+        not implemented; when flattening is asked for, ``self.omitted`` says so.
 
         Args:
             output_path: Destination file path
-            flatten_compounds: Whether to flatten compound clips
+            flatten_compounds: Whether flattening was asked for
 
         Returns:
             Path to the generated file
@@ -75,16 +238,15 @@ class DaVinciExporter:
                 if attr in elem.attrib:
                     del elem.attrib[attr]
 
-        # Flatten compound clips (ref-clips pointing to media sequences)
-        if flatten_compounds:
-            for spine in root.findall('.//spine'):
-                for ref_clip in spine.findall('ref-clip'):
-                    # Convert ref-clip to simple asset-clip
-                    ref_clip.tag = 'asset-clip'
-                    # Keep core attributes, strip compound-specific ones
-                    for attr in list(ref_clip.attrib.keys()):
-                        if attr not in ('ref', 'offset', 'duration', 'start', 'name', 'format'):
-                            del ref_clip.attrib[attr]
+        # Renaming a ref-clip to asset-clip, as this did until now, left it
+        # pointing at a <media> resource: invalid, and the contents were lost.
+        self.omitted = []
+        if flatten_compounds and (compounds := root.findall('.//project//ref-clip')):
+            self.omitted.append(
+                f"{plural(len(compounds), 'compound clip')} not flattened: {_named(compounds)}. "
+                f"Kept as compound clips; to flatten, use Break Apart Clip Items in Final Cut "
+                f"before exporting."
+            )
 
         return serialize_xml(root, output_path, '<!DOCTYPE fcpxml>')
 
@@ -107,7 +269,9 @@ class DaVinciExporter:
             raise ValueError("No timeline found in source FCPXML")
 
         # Build track model from spine
+        self.omitted = omitted_from(self.root, tl, 'xmeml')
         video_tracks, audio_tracks = self._spine_to_tracks()
+        files: Dict[str, str] = {}
 
         # Build XMEML document
         xmeml = ET.Element('xmeml')
@@ -151,21 +315,21 @@ class DaVinciExporter:
         for track_num in sorted(video_tracks.keys()):
             track = ET.SubElement(video, 'track')
             for clip_data in video_tracks[track_num]:
-                self._add_xmeml_clipitem(track, clip_data, tl.frame_rate)
+                self._add_xmeml_clipitem(track, clip_data, tl.frame_rate, files)
 
         # Audio tracks
         audio = ET.SubElement(media, 'audio')
         for track_num in sorted(audio_tracks.keys()):
             track = ET.SubElement(audio, 'track')
             for clip_data in audio_tracks[track_num]:
-                self._add_xmeml_clipitem(track, clip_data, tl.frame_rate)
+                self._add_xmeml_clipitem(track, clip_data, tl.frame_rate, files)
 
         # If no explicit audio tracks, create one from primary storyline
         if not audio_tracks and video_tracks.get(0):
             track = ET.SubElement(audio, 'track')
             for clip_data in video_tracks[0]:
                 if clip_data.get('has_audio', True):
-                    self._add_xmeml_clipitem(track, clip_data, tl.frame_rate)
+                    self._add_xmeml_clipitem(track, clip_data, tl.frame_rate, files)
 
         return serialize_xml(xmeml, output_path, '<!DOCTYPE xmeml>')
 
@@ -186,7 +350,8 @@ class DaVinciExporter:
                 'name': clip.name,
                 'start_seconds': clip.start.seconds,
                 'duration_seconds': clip.duration_seconds,
-                'source_start_seconds': clip.source_start.seconds if clip.source_start else 0,
+                'source_start_seconds': self._file_in(clip, tl.frame_rate),
+                'media': clip.media,
                 'media_path': clip.media_path,
                 'has_audio': True,
                 'enabled': clip.enabled,
@@ -206,7 +371,8 @@ class DaVinciExporter:
                     'name': cc.name,
                     'start_seconds': _seconds_at(cc),
                     'duration_seconds': cc.duration_seconds,
-                    'source_start_seconds': cc.source_start.seconds if cc.source_start else 0,
+                    'source_start_seconds': self._file_in(cc, tl.frame_rate),
+                    'media': cc.media,
                     'media_path': cc.media_path,
                     'has_audio': cc.clip_type not in ('title', 'video'),
                     'enabled': cc.enabled,
@@ -219,7 +385,8 @@ class DaVinciExporter:
                     'name': cc.name,
                     'start_seconds': _seconds_at(cc),
                     'duration_seconds': cc.duration_seconds,
-                    'source_start_seconds': cc.source_start.seconds if cc.source_start else 0,
+                    'source_start_seconds': self._file_in(cc, tl.frame_rate),
+                    'media': cc.media,
                     'media_path': cc.media_path,
                     'has_audio': True,
                     'enabled': cc.enabled,
@@ -227,10 +394,24 @@ class DaVinciExporter:
 
         return video_tracks, audio_tracks
 
+    def _file_in(self, item, frame_rate: float) -> float:
+        """A clip's in-point in seconds into its FILE, which is what xmeml
+        ``<in>`` counts. FCPXML ``start`` is on the asset's clock (a camera
+        file's timecode), so the asset's own start comes off."""
+        point = file_in_point(item)
+        if _to_frames(point, frame_rate) < 0:
+            self.omitted.append(
+                f"In point written as 0, because the clip begins before its file does: "
+                f"{_sanitize_xml_value(item.name, 80)}."
+            )
+        return float(max(point, Fraction(0)))
+
     def _add_xmeml_clipitem(self, track: ET.Element,
                              clip_data: Dict[str, Any],
-                             frame_rate: float):
-        """Add a clipitem element to an XMEML track."""
+                             frame_rate: float,
+                             files: Optional[Dict[str, str]] = None):
+        """Add a clipitem element to an XMEML track. ``files`` maps each media
+        path already described in this document to its ``<file>`` id."""
         clipitem = ET.SubElement(track, 'clipitem')
         ET.SubElement(clipitem, 'name').text = _sanitize_xml_value(
             clip_data['name'], 512
@@ -258,6 +439,4 @@ class DaVinciExporter:
         ET.SubElement(clipitem, 'out').text = str(source_out)
 
         if clip_data.get('media_path'):
-            file_elem = ET.SubElement(clipitem, 'file')
-            pathurl = ET.SubElement(file_elem, 'pathurl')
-            pathurl.text = _sanitize_xml_value(clip_data['media_path'], 2048)
+            _add_xmeml_file(clipitem, clip_data, frame_rate, {} if files is None else files)

@@ -127,4 +127,4 @@ If no chapters exist: `analyze_pacing` → suggest chapter points → `batch_add
 3. **Always analyze before fixing.** Run detection tools first, show the user what was found, then offer batch fixes.
 4. **Connected clips use lanes.** Positive lane = above primary storyline (video/titles), negative = below (audio).
 5. **Compound clips can be nested.** Use `list_compound_clips` to understand structure before flattening.
-6. **Export formats differ.** Resolve XML flattens compounds. FCP7 XML converts spine-based to track-based model.
+6. **Export formats differ.** Resolve XML keeps compounds (it does not flatten them). FCP7 XML converts spine-based to track-based model, cuts only. EDL and FCP7 XML replies list what is not carried; pass that list on.

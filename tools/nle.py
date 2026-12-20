@@ -16,7 +16,7 @@ from typing import Sequence
 
 from mcp.types import TextContent
 
-from fcpxml.export import DaVinciExporter
+from fcpxml.export import DaVinciExporter, omission_section
 from fcpxml.templates import ClipSpec, apply_template, list_templates
 from fcpxml.words import plural
 from fcpxml.writer import list_effects
@@ -34,7 +34,8 @@ async def handle_export_resolve_xml(arguments: dict) -> Sequence[TextContent]:
     return srv._text_result((
         f"# Exported for DaVinci Resolve\n\n"
         f"- **Format**: Simplified FCPXML v1.9\n"
-        f"- **Compound clips flattened**: {arguments.get('flatten_compounds', True)}\n\n"
+        f"- **Compound clips**: kept as written (flattening is not implemented)"
+        f"{omission_section(exporter.omitted)}\n\n"
         f"Saved to: `{output_path}`\n\n"
         f"**Next step**: In DaVinci Resolve, go to File > Import > Timeline > Import AAF/EDL/XML"
     ))
@@ -47,8 +48,9 @@ async def handle_export_fcp7_xml(arguments: dict) -> Sequence[TextContent]:
     exporter.export_xmeml(output_path)
     return srv._text_result((
         f"# Exported as FCP7 XML (XMEML)\n\n"
-        f"- **Format**: XMEML v5\n"
-        f"- **Compatible with**: Premiere Pro, DaVinci Resolve, Avid Media Composer\n\n"
+        f"- **Format**: XMEML v5, cuts only\n"
+        f"- **Written for**: Premiere Pro and DaVinci Resolve (check the result after importing)"
+        f"{omission_section(exporter.omitted)}\n\n"
         f"Saved to: `{output_path}`\n\n"
         f"**Next step**: Import via File > Import in your target NLE"
     ))

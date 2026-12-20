@@ -387,8 +387,12 @@ class TestXmemlExportAtBroadcastRates:
 
     def test_no_timebase_23_anywhere(self, tmp_path):
         root = self._export(tmp_path)
-        for timebase in root.iter("timebase"):
-            assert timebase.text == "24"
+        assert "23" not in {t.text for t in root.iter("timebase")}
+        # Everything on the sequence's clock is 24; a <file> carries its own
+        # media's rate (the fixture's drone shot is 50p).
+        in_files = {t for file in root.iter("file") for t in file.iter("timebase")}
+        assert {t.text for t in root.iter("timebase") if t not in in_files} == {"24"}
+        assert {t.text for t in in_files} == {"24", "50"}
 
     def test_clipitem_rates_carry_the_ntsc_flag(self, tmp_path):
         root = self._export(tmp_path)
