@@ -117,17 +117,23 @@ def from_pair(num: Optional[int], den: Optional[int]) -> Optional[Fraction]:
 class Index:
     """One open connection to the cache. Use as a context manager."""
 
-    def __init__(self, con: sqlite3.Connection, path: Path):
+    def __init__(self, con: sqlite3.Connection, path: Path, *, read_only: bool = False):
         self._con = con
         self.path = path
+        self._read_only = read_only
 
     # -- lifecycle -----------------------------------------------------------
 
     @classmethod
-    def open(cls) -> Optional["Index"]:
+    def open(cls, *, read_only: bool = False) -> Optional["Index"]:
         path = index_path()
         if path is None:
             return None
+        if read_only:
+            if not path.is_file():
+                return None
+            con = cls._connect(path, read_only=True)
+            return cls(con, path, read_only=True) if con is not None else None
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(path.parent, 0o700)
@@ -146,25 +152,26 @@ class Index:
         return cls(con, path)
 
     @classmethod
-    def _connect(cls, path: Path) -> Optional[sqlite3.Connection]:
+    def _connect(cls, path: Path, *, read_only: bool = False) -> Optional[sqlite3.Connection]:
         try:
-            con = sqlite3.connect(str(path))
+            con = (sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+                   if read_only else sqlite3.connect(str(path)))
             con.execute("PRAGMA foreign_keys = ON")
             version = con.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
+            if version == 0 and not read_only:
                 con.executescript(_SCHEMA)
                 con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                 con.commit()
             elif version != SCHEMA_VERSION:
                 con.close()
-                logger.info("index schema %s != %s; rebuilding", version, SCHEMA_VERSION)
+                logger.info("index schema %s != %s", version, SCHEMA_VERSION)
                 return None
             # A quick integrity probe — a truncated file passes connect() but
             # fails its first real read.
             con.execute("SELECT count(*) FROM media").fetchone()
             return con
         except sqlite3.DatabaseError as exc:
-            logger.info("index unreadable (%s); rebuilding", exc)
+            logger.info("index unreadable (%s)", exc)
             try:
                 con.close()
             except Exception:
@@ -185,7 +192,7 @@ class Index:
     def media_id(self, path: str, create: bool = False) -> Optional[int]:
         """Row id for *path* if its ``(mtime, size)`` still match the disk.
 
-        A stale row (source changed) is deleted, cascading every dependent
+        A stale row (source changed) is deleted on writable connections, cascading every dependent
         row. Returns ``None`` when the file is missing or — unless *create* —
         when no fresh row exists.
         """
@@ -200,9 +207,11 @@ class Index:
             row_id, mtime, size = row
             if mtime == st.st_mtime and size == st.st_size:
                 return row_id
+            if self._read_only:
+                return None
             self._con.execute("DELETE FROM media WHERE id = ?", (row_id,))
             self._con.commit()
-        if not create:
+        if not create or self._read_only:
             return None
         cur = self._con.execute(
             "INSERT INTO media (path, mtime, size, indexed_at) VALUES (?, ?, ?, ?)",

@@ -4283,6 +4283,7 @@ from tools.nle import (  # noqa: E402
     handle_list_templates,
     handle_relink_media,
 )
+from tools.retakes import handle_remove_retakes  # noqa: E402
 from tools.retime import (  # noqa: E402
     handle_list_speed_points,
     handle_reset_speed,
@@ -4570,6 +4571,7 @@ TOOL_HANDLERS = {
     "transcribe_media": handle_transcribe_media,
     "edit_by_transcript": handle_edit_by_transcript,
     "remove_filler_words": handle_remove_filler_words,
+    "remove_retakes": handle_remove_retakes,
     "transcript_pack": handle_transcript_pack,
     "detect_beats": handle_detect_beats,
     "detect_silence_candidates": handle_detect_silence_candidates,
@@ -4668,13 +4670,10 @@ TOOL_GROUPS: dict[str, dict] = {
         ],
     },
     "transcript": {
-        "description": (
-            "Transcribe source media locally and edit the timeline by what was "
-            "SAID rather than by timecode. Also removes filler words."
-        ),
+        "description": "Transcribe locally and edit by what was said. Remove filler words and retakes.",
         "actions": [
             "transcribe_media", "edit_by_transcript", "remove_filler_words",
-            "transcript_pack",
+            "transcript_pack", "remove_retakes",
         ],
     },
     "deliver": {
