@@ -17,5 +17,6 @@
     "post-production",
     "nle",
     "macos"
-  ]
+  ],
+  "icon": "./.claude-plugin/icon.png"
 }

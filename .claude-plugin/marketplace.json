@@ -1,0 +1,26 @@
+{
+  "name": "fcp-mcp-server",
+  "description": "Final Cut Pro for coding agents: the fcp-mcp-server MCP server and its FCPXML skill.",
+  "owner": {
+    "name": "James Olusoga",
+    "url": "https://github.com/DareDev256"
+  },
+  "plugins": [
+    {
+      "name": "fcpxml-mcp",
+      "displayName": "fcp-mcp-server",
+      "source": "./",
+      "description": "AI tools for Final Cut Pro: read, edit and generate real timelines (FCPXML) from a conversation. Quality control, batch edits, markers, rough cuts, transcript editing and exports, with an operation journal and undo.",
+      "category": "development",
+      "keywords": [
+        "final-cut-pro",
+        "fcpxml",
+        "video-editing",
+        "post-production",
+        "nle",
+        "macos",
+        "mcp"
+      ]
+    }
+  ]
+}
