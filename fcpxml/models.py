@@ -673,6 +673,12 @@ class MediaRef:
     has_audio: bool = False
     rate: Optional[float] = None
     drop_frame: bool = False
+    # Which half of its media the clip plays, from srcEnable or a <video> /
+    # <audio> element: "video" for a clip connected as video only or whose
+    # sound was detached, "audio" for the detached sound. has_video and
+    # has_audio above already follow it; this says the clip CHOSE one half,
+    # which an asset with no sound declared does not.
+    src_enable: str = "all"
 
 
 @dataclass(frozen=True)

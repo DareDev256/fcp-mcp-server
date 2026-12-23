@@ -326,16 +326,19 @@ class FCPXMLParser:
         # <video> and <audio> each play ONE component of the asset: a
         # <video> element's sound is not heard (its audio, when used, is a
         # sibling <audio> element), and an <audio> element has no picture.
+        # srcEnable makes the same choice on an <asset-clip>.
+        plays = elem.tag if elem.tag in ('video', 'audio') else elem.get('srcEnable', 'all')
         return MediaRef(
             origin=origin,
             duration=None if still else duration,
             width=size[0] if size else None,
             height=size[1] if size else None,
             still=bool(still),
-            has_video=bool(asset.get('hasVideo', True)) and elem.tag != 'audio',
-            has_audio=bool(asset.get('declaresAudio')) and not still and elem.tag != 'video',
+            has_video=bool(asset.get('hasVideo', True)) and plays != 'audio',
+            has_audio=bool(asset.get('declaresAudio')) and not still and plays != 'video',
             rate=None if still else fmt.get('declaredRate'),
             drop_frame=elem.get('tcFormat') == 'DF',
+            src_enable=plays,
         )
 
     @staticmethod

@@ -52,9 +52,28 @@ def _primary_sequence(root: ET.Element) -> Optional[ET.Element]:
     return None
 
 
+# Audio tracks are written in key order: 0 is the storyline's own sound, n is
+# lane -n, and sound connected ABOVE the storyline comes after all of those.
+_SOUND_ABOVE = 1000
+
+
+def _shown(item) -> bool:
+    """False for a clip that plays only its sound (srcEnable="audio")."""
+    return not (item.media and item.media.src_enable == 'audio')
+
+
+def _heard(item) -> bool:
+    """False for a still, and for a clip that plays only its picture (srcEnable="video")."""
+    return not (item.media and (item.media.still or item.media.src_enable == 'video'))
+
+
 def _named(elements: list) -> str:
     """Up to five element names, for a line that says which clips to check."""
-    names = [_sanitize_xml_value(e.get('name') or e.tag, 80) for e in elements]
+    return _first_names([e.get('name') or e.tag for e in elements])
+
+
+def _first_names(names: list) -> str:
+    names = [_sanitize_xml_value(name, 80) for name in names]
     more = f", and {len(names) - 5} more" if len(names) > 5 else ""
     return ", ".join(names[:5]) + more
 
@@ -109,7 +128,10 @@ def omitted_from(root: ET.Element, timeline: Timeline, target: str) -> List[str]
 
     if target == 'edl':
         lines.append("Audio: every event is video only (V); no audio events or levels.")
-        if connected := [c for c in timeline.connected_clips if c.media_path]:
+        sound = [c for c in timeline.media_clips() if not _shown(c)]
+        if sound:
+            lines.append(f"{plural(len(sound), 'sound-only clip')}: {_first_names([c.name for c in sound])}.")
+        if connected := [c for c in timeline.connected_clips if c.media_path and _shown(c)]:
             lines.append(
                 f"{plural(len(connected), 'connected clip')}: lanes are flattened onto the one V "
                 f"track, so record times overlap."
@@ -118,13 +140,11 @@ def omitted_from(root: ET.Element, timeline: Timeline, target: str) -> List[str]
             lines.append(f"{plural(len(off), 'disabled clip')}: written as ordinary events.")
     else:
         if upper := [c for c in timeline.connected_clips
-                     if c.lane > 0 and c.media_path and (c.media is None or c.media.has_audio)]:
+                     if c.lane > 0 and c.media_path and _shown(c) and (c.media is None or c.media.has_audio)]:
             lines.append(f"Audio of {plural(len(upper), 'connected clip')} on upper lanes.")
-        if timeline.clips and any(c.lane < 0 for c in timeline.connected_clips):
-            lines.append(
-                "The primary storyline audio: with audio on lower lanes, only those lanes get "
-                "audio tracks."
-            )
+        if under := [c for c in timeline.connected_clips if c.lane < 0 and not _heard(c)]:
+            lines.append(f"{plural(len(under), 'picture-only clip')} below the storyline: "
+                         f"{_first_names([c.name for c in under])}.")
     return lines
 
 
@@ -324,13 +344,6 @@ class DaVinciExporter:
             for clip_data in audio_tracks[track_num]:
                 self._add_xmeml_clipitem(track, clip_data, tl.frame_rate, files)
 
-        # If no explicit audio tracks, create one from primary storyline
-        if not audio_tracks and video_tracks.get(0):
-            track = ET.SubElement(audio, 'track')
-            for clip_data in video_tracks[0]:
-                if clip_data.get('has_audio', True):
-                    self._add_xmeml_clipitem(track, clip_data, tl.frame_rate, files)
-
         return serialize_xml(xmeml, output_path, '<!DOCTYPE xmeml>')
 
     def _spine_to_tracks(self) -> tuple:
@@ -344,18 +357,24 @@ class DaVinciExporter:
         video_tracks: Dict[int, List[Dict[str, Any]]] = {0: []}
         audio_tracks: Dict[int, List[Dict[str, Any]]] = {}
 
-        # Primary storyline -> track 0
-        for clip in tl.clips:
-            video_tracks[0].append({
-                'name': clip.name,
-                'start_seconds': clip.start.seconds,
-                'duration_seconds': clip.duration_seconds,
-                'source_start_seconds': self._file_in(clip, tl.frame_rate),
-                'media': clip.media,
-                'media_path': clip.media_path,
-                'has_audio': True,
-                'enabled': clip.enabled,
+        def place(tracks, number, item, start):
+            tracks.setdefault(number, []).append({
+                'name': item.name,
+                'start_seconds': start,
+                'duration_seconds': item.duration_seconds,
+                'source_start_seconds': source_in,
+                'media': item.media,
+                'media_path': item.media_path,
+                'enabled': item.enabled,
             })
+
+        # Primary storyline -> track 0 of each
+        for clip in tl.clips:
+            source_in = self._file_in(clip, tl.frame_rate)
+            if _shown(clip):
+                place(video_tracks, 0, clip, clip.start.seconds)
+            if _heard(clip):
+                place(audio_tracks, 0, clip, clip.start.seconds)
 
         # Connected clips -> higher tracks, each at the position it PLAYS:
         # parent position + (offset - parent start), plus a connected
@@ -363,34 +382,15 @@ class DaVinciExporter:
         # reads it). Its raw ``offset`` is on the parent's clock, and was
         # used here until 0.33.
         for cc in tl.connected_clips:
-            if cc.lane > 0:
-                track_num = cc.lane
-                if track_num not in video_tracks:
-                    video_tracks[track_num] = []
-                video_tracks[track_num].append({
-                    'name': cc.name,
-                    'start_seconds': _seconds_at(cc),
-                    'duration_seconds': cc.duration_seconds,
-                    'source_start_seconds': self._file_in(cc, tl.frame_rate),
-                    'media': cc.media,
-                    'media_path': cc.media_path,
-                    'has_audio': cc.clip_type not in ('title', 'video'),
-                    'enabled': cc.enabled,
-                })
-            elif cc.lane < 0:
-                track_num = abs(cc.lane) - 1
-                if track_num not in audio_tracks:
-                    audio_tracks[track_num] = []
-                audio_tracks[track_num].append({
-                    'name': cc.name,
-                    'start_seconds': _seconds_at(cc),
-                    'duration_seconds': cc.duration_seconds,
-                    'source_start_seconds': self._file_in(cc, tl.frame_rate),
-                    'media': cc.media,
-                    'media_path': cc.media_path,
-                    'has_audio': True,
-                    'enabled': cc.enabled,
-                })
+            if not cc.lane or (cc.lane < 0 and not _heard(cc)):
+                continue
+            source_in = self._file_in(cc, tl.frame_rate)
+            if cc.lane < 0:
+                place(audio_tracks, -cc.lane, cc, _seconds_at(cc))
+            elif _shown(cc):
+                place(video_tracks, cc.lane, cc, _seconds_at(cc))
+            else:
+                place(audio_tracks, _SOUND_ABOVE + cc.lane, cc, _seconds_at(cc))
 
         return video_tracks, audio_tracks
 
