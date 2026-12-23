@@ -282,7 +282,7 @@ def host_app() -> str:
             break
         parent, _, command = row.partition(" ")
         found = re.search(r"/([^/]+)\.app/", command)
-        if found:
+        if found and not found.group(1).startswith("Python"):  # Homebrew's python is a Python.app
             name = found.group(1)
         if not parent.isdigit() or int(parent) <= 1:
             break
@@ -296,12 +296,17 @@ def permission_message() -> str:
             f"Accessibility and switch on {app}, then try again. Nothing was changed.")
 
 
-def open_dialog(windows: List[Window]) -> Optional[str]:
-    """The title of a dialog or sheet waiting for an answer, or None."""
+def _refuse_if_dialog(windows: List[Window], in_front: bool) -> None:
+    """Refuse while a dialog or sheet waits for an answer.
+
+    A plain window of an app in the background can report the subrole
+    AXDialog too (macOS 26.7, seen in TextEdit 2026-12-23), so the subrole
+    counts only once the app is in front.
+    """
     for window in windows:
-        if window.modal or window.sheets or window.subrole in ("AXDialog", "AXSystemDialog"):
-            return window.title or "untitled"
-    return None
+        if window.modal or window.sheets or (in_front and window.subrole in ("AXDialog", "AXSystemDialog")):
+            raise FetchRefusedError(f"A dialog is open in Final Cut Pro ({window.title or 'untitled'}). "
+                                    "Answer or close it, then try again.")
 
 
 def free_path(folder: Path, project: str, now: datetime) -> Path:
@@ -362,9 +367,7 @@ def fetch(folder: Path, project: Optional[str] = None, desktop: Optional[Desktop
         raise FetchRefusedError("Final Cut Pro is not running. Open your project there first; this never starts it.")
     if not mac.allowed():
         raise FetchRefusedError(permission_message())
-    waiting = open_dialog(mac.windows())
-    if waiting is not None:
-        raise FetchRefusedError(f"A dialog is open in Final Cut Pro ({waiting}). Answer or close it, then try again.")
+    _refuse_if_dialog(mac.windows(), in_front=False)
 
     before = mac.front()
     pressed = False
@@ -372,6 +375,7 @@ def fetch(folder: Path, project: Optional[str] = None, desktop: Optional[Desktop
         mac.bring_forward()
         if not _wait(mac.is_front, 3, sleep):
             raise FetchRefusedError("Final Cut Pro would not come to the front. Nothing was changed.")
+        _refuse_if_dialog(mac.windows(), in_front=True)
         if not mac.focus_timeline():
             raise FetchRefusedError("Final Cut Pro has no timeline to go to. Open the project in the timeline first.")
         sleep(0.3)

@@ -6,7 +6,9 @@ docs/fetch-validation.md has the run.
 """
 
 import asyncio
+import shutil
 import sqlite3
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -14,7 +16,7 @@ import pytest
 
 import server
 import tools.watch as watch_mod
-from fcpxml import fcp_fetch, fcp_library
+from fcpxml import fcp_fetch, fcp_library, live
 from fcpxml.fcp_fetch import FetchRefusedError, Window, fetch
 
 REAL_TOOL = fcp_library.tool_path()  # read before conftest hides the installed app
@@ -70,6 +72,7 @@ class Mac:
         self._do("export")
 
     def open_folder_sheet(self):
+        assert self.is_front(), "Go to Folder was typed with another app in front"
         self.sheet = True
         self._do("folder sheet")
 
@@ -122,7 +125,7 @@ def test_the_open_project_is_saved_named_and_timed(tmp_path, flat):
 @pytest.mark.parametrize("over, says", [
     ({"running": False}, "not running"),
     ({"allowed": False}, "Accessibility"),
-    ({"windows": [Window("Share", "AXDialog", False, 0)]}, "dialog is open in Final Cut Pro (Share)"),
+    ({"windows": [Window("Share", "AXDialog", True, 0)]}, "dialog is open in Final Cut Pro (Share)"),
     ({"windows": [Window("Main", "AXStandardWindow", False, 1)]}, "dialog is open"),
     ({"windows": [Window("", "AXStandardWindow", True, 0)]}, "dialog is open"),
 ])
@@ -134,7 +137,15 @@ def test_refused_before_anything_is_touched(tmp_path, over, says):
     assert mac.log == [] and list(tmp_path.iterdir()) == []
 
 
+def test_a_plain_window_that_reads_as_a_dialog_in_the_background_is_not_one(tmp_path):
+    class Background(Mac):
+        def windows(self):
+            return [Window("Final Cut Pro", "AXStandardWindow" if self.is_front() else "AXDialog", False, 0)]
+    assert _fetch(Background(), tmp_path).project == "My Cut"
+
+
 @pytest.mark.parametrize("over, project, says", [
+    ({"windows": [Window("Share", "AXDialog", False, 0)]}, None, "dialog is open in Final Cut Pro (Share)"),
     ({"timeline": False}, None, "no timeline"),
     ({"item": "disabled"}, None, "greyed out"),
     ({"item": "missing"}, None, "not found"),
@@ -182,6 +193,26 @@ def test_text_from_outside_cannot_break_out_of_the_script(monkeypatch):
     monkeypatch.setattr(fcp_fetch.Desktop, "_run", lambda self, body, timeout=20: sent.append(body) or "ok")
     fcp_fetch.Desktop().set_name('x" & (do shell script "id") & "')
     assert '\\" & (do shell script \\"id\\") & \\"' in sent[0]
+
+
+@pytest.mark.skipif(shutil.which("osacompile") is None, reason="macOS only")
+def test_every_script_compiles(monkeypatch, tmp_path):
+    """osacompile reads the script and runs nothing."""
+    sent = []
+    monkeypatch.setattr(fcp_fetch.Desktop, "_run", lambda self, body, timeout=20: sent.append(body) or "1")
+    monkeypatch.setattr(live, "fcp_app_name", lambda: "Finder")  # any app that is always there
+    mac = fcp_fetch.Desktop()
+    for call in (mac.allowed, mac.front, mac.is_front, mac.windows, mac.export_item, mac.panel_open, mac.panel_name,
+                 mac.folder_sheet_open, mac.bring_forward, mac.focus_timeline, mac.press_export, mac.open_folder_sheet,
+                 mac.press_return, mac.panel_folder, mac.press_save, mac.cancel):
+        call()
+    mac.give_back(1)
+    mac.set_folder('/tmp/a "b"')
+    mac.set_name("x")
+    script = "\n".join(f"on step{i}()\n{body}\nend step{i}" for i, body in enumerate(sent))
+    done = subprocess.run(["osacompile", "-o", str(tmp_path / "x.scpt"), "-e", fcp_fetch._HANDLERS + script],
+                          capture_output=True, text=True, timeout=60)
+    assert len(sent) == 19 and done.returncode == 0, done.stderr
 
 
 # -- the tool ------------------------------------------------------------------
@@ -290,7 +321,6 @@ def test_no_fcptool_and_not_a_library_say_so(library, tool, monkeypatch):
                     reason="Final Cut Pro 13 is not installed")
 def test_apples_own_tool_still_reads_a_copy_of_the_databases_alone(tmp_path, monkeypatch):
     """The real fcptool on a library it makes itself, in this test's folder."""
-    import subprocess
     monkeypatch.setattr(fcp_library, "tool_path", lambda: REAL_TOOL)
     document = tmp_path / "in.fcpxml"
     document.write_text(DOC.format(body=PROJECT.format(name="Real").replace("<gap", '<gap offset="0s" name="Gap"'))

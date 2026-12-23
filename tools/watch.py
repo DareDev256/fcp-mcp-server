@@ -186,8 +186,7 @@ ACTIONS = {
 }
 
 DESCRIPTION = (
-    "Get projects out of Final Cut Pro. fetch_open_project(directory?, project?): "
-    "the open timeline (Final Cut comes forward briefly). fetch_project(library?, "
-    "project?, event?, directory?): a saved project, Final Cut may be closed. "
-    "watch_*: diff manual exports as they land."
+    "Get projects from Final Cut. fetch_open_project(project?): the open "
+    "timeline. fetch_project(library?, project?, event?): a saved one. "
+    "watch_*: diff manual exports."
 )

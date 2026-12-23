@@ -70,7 +70,7 @@ the whole cut, filmstrips with their waveforms, Final Cut's role colours, a glyp
 per marker kind, a playhead that snaps to cuts, buttons that call the other
 tools.
 
-**Cut it.** 15 grouped tools, 114 operations: trims, splits, silence removal,
+**Cut it.** 15 grouped tools, 116 operations: trims, splits, silence removal,
 markers from transcripts and beats, rough cuts, keyframes and speed ramps,
 transcript edits, cross-NLE export, and a push into a running Final Cut Pro.
 
@@ -297,7 +297,7 @@ it needs `mcp` 2.x.
 ## Tools
 
 Fifteen groups: `inspect`, `diagnose`, `edit`, `mark`, `generate`, `transcript`, `deliver`, `preview`, `watch`,
-`index`, `scenes`, `organize`, `find`, `view` and `gen`. What each covers, all 114 operations, the built-in
+`index`, `scenes`, `organize`, `find`, `view` and `gen`. What each covers, all 116 operations, the built-in
 prompts, the environment variables and the timestamp formats are in [docs/TOOLS.md](docs/TOOLS.md).
 
 Every call takes the grouped form — the tool name is the group, and the
@@ -329,7 +329,7 @@ run time, so there is no fixture to keep.*
 
 | Page | What is in it |
 |---|---|
-| [Tool reference](docs/TOOLS.md) | The 15 groups, all 114 operations, built-in prompts, prompt cookbook, generative fill, MCP tasks and skills, timestamp parsing, environment variables |
+| [Tool reference](docs/TOOLS.md) | The 15 groups, all 116 operations, built-in prompts, prompt cookbook, generative fill, MCP tasks and skills, timestamp parsing, environment variables |
 | [Preview pictures](docs/PREVIEW.md) | The `preview://` page, the labelled proof pictures, the MCP Apps timeline |
 | [How it works](docs/HOW-IT-WORKS.md) | What Claude reads, the round trip, Live mode, design rules, the code layout, the tests |
 | [When to use it](docs/COMPARE.md) | What it is good for, and how it compares with SpliceKit, CommandPost and other tools |
