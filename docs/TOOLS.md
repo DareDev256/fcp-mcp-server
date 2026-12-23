@@ -138,8 +138,17 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 #### v0.10–0.12 — Media Intelligence — 3 tools
 `detect_media_silence` (analyzes each clip's real source audio with ffmpeg silencedetect and maps silence spans into timeline time) · `remove_media_silence` (cuts detected silence out of the timeline with ripple — clips split around silence, padding keeps edits breathing, non-destructive output) — both require ffmpeg, degrade gracefully without it · `detect_beats` (musical beat + tempo detection via librosa, writes a beats JSON that chains into `import_beat_markers` + `snap_to_beats`; needs the optional `[intelligence]` extra)
 
-#### v0.13.0 / v0.18.0 — Transcript Intelligence — 4 tools
-`transcribe_media` · `edit_by_transcript` · `remove_filler_words` · `transcript_pack` (v0.18.0 — one page of everything said; every one of the four takes `backend: "elevenlabs"` for speakers and audio events)
+#### v0.13.0 / v0.18.0 — Transcript Intelligence — 6 tools
+`transcribe_media` · `edit_by_transcript` · `remove_filler_words` · `transcript_pack` (v0.18.0 — one page of everything said; every one of the four takes `backend: "elevenlabs"` for speakers and audio events) · `transcript_to_captions` · `captions_to_srt`
+
+`transcript_to_captions` reads cached word timestamps from `transcribe_media` and writes captions
+into a new FCPXML copy, attached to their clips on the primary storyline: at most two lines of 42
+characters, one to six seconds each, breaking at sentence ends and pauses. `format` is `iTT`
+(default) or `SRT`, `language` a tag such as `en` or `fr-CA`. Clips that are retimed, conformed to
+another frame rate, without a cached transcript or too short for their speech are skipped and named
+in the reply. A project that already has captions in that language is refused.
+`captions_to_srt` writes a timeline's captions, these or Final Cut's own, as an `.srt` timed from
+the start of the timeline. Pass `language` when the timeline holds more than one.
 
 #### v0.9.0 — Live Mode (macOS + Final Cut Pro) — 2 tools
 `push_to_fcp` (zero-click FCPXML import into the running FCP via Apple event) · `list_fcp_libraries` (enumerate open libraries/events/projects)

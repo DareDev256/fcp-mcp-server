@@ -14,6 +14,12 @@
 Fixes to the exports for other editors. None of these outputs has been imported into Premiere,
 Resolve or another NLE yet; they are checked against the files themselves.
 
+### Added
+- **Write Final Cut captions from a cached transcript and export them as SRT.**
+  `transcript_to_captions` wraps the words at sentence ends and pauses and anchors
+  iTT or SRT captions to their clips. `captions_to_srt` writes those captions or
+  Final Cut's own captions with times measured from the start of the timeline.
+
 ### Fixed
 - **FCP7 XML `<in>`/`<out>` included the file's start timecode.** A clip 30s into a camera file on a
   01:00:00:00 clock asked for second 3630. They now count from the start of the file; a still starts
