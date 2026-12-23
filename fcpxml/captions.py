@@ -131,7 +131,13 @@ def item_duration(item: ET.Element, resources: dict) -> Fraction:
     return parse_seconds(item.get("duration"))
 
 
-def timeline_cues(sequence: ET.Element, resources: dict) -> list[Cue]:
+def caption_language(caption: ET.Element) -> str:
+    """The language tag of a caption role such as ``iTT?captionFormat=ITT.en``, or ''."""
+    _, marker, code = (caption.get("role") or "").partition("captionFormat=")
+    return code.partition(".")[2] if marker else ""
+
+
+def timeline_cues(sequence: ET.Element, resources: dict, language: str | None = None) -> list[Cue]:
     """Read inline captions on the project's spine and its attached story elements."""
     cues: list[Cue] = []
 
@@ -149,6 +155,8 @@ def timeline_cues(sequence: ET.Element, resources: dict) -> list[Cue]:
             if child.get("enabled") == "0" or item.get("enabled") == "0":
                 continue
             if item.tag == "caption":
+                if language is not None and caption_language(item).lower() != language.lower():
+                    continue
                 text = "\n".join(
                     line for block in item.findall("text")
                     for line in "".join(block.itertext()).strip().splitlines() if line.strip()

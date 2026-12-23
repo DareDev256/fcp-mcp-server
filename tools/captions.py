@@ -76,6 +76,12 @@ async def handle_transcript_to_captions(arguments: dict) -> list:
 
     source, modifier, sequence = _project(arguments)
     srv = _common.tools.server_module()
+    existing = sum(caption.get("role", "").lower() == role.lower() for caption in sequence.iter("caption"))
+    if existing:
+        raise ValueError(
+            f"This project already has {plural(existing, 'caption')} in {language!r}. "
+            "Adding more would stack two sets on the same words; start from the file without them."
+        )
     fmt = modifier.formats.get(sequence.get("format"), {}).get("element")
     frame = frame_duration_from_attr(fmt.get("frameDuration") if fmt is not None else None)
     cache = {}
@@ -90,7 +96,8 @@ async def handle_transcript_to_captions(arguments: dict) -> list:
             continue
         asset = modifier.resources.get(host.get("ref"), {})
         name = host.get("name") or asset.get("name") or host.tag
-        if not asset.get("src") or host.find("timeMap") is not None:
+        conformed = any(node.get("scaleEnabled") != "0" for node in host.findall("conform-rate"))
+        if not asset.get("src") or host.find("timeMap") is not None or conformed:
             skipped.append((name, "no direct source clock for captions"))
             continue
         media = srv._validate_media_src(asset["src"])
@@ -108,7 +115,9 @@ async def handle_transcript_to_captions(arguments: dict) -> list:
                 data["words"], in_point, captions.item_duration(host, modifier.resources), frame,
             )
         except ValueError as exc:
-            raise ValueError(f"{name}: {exc}") from exc
+            # A half-second clip in a long cut must not cost every other clip its captions.
+            skipped.append((name, str(exc)))
+            continue
         for cue in cues:
             style_number += 1
             while f"caption-style-{style_number}" in ids:
@@ -116,26 +125,34 @@ async def handle_transcript_to_captions(arguments: dict) -> list:
             captions.insert_caption(host, cue, role, f"caption-style-{style_number}", frame, asset=asset)
             count += 1
 
+    notes = "\n\n## Skipped Clips\n" + srv._markdown_table(["Clip", "Reason"], skipped) if skipped else ""
     if not count:
         return _common.text_result(
             "No cached transcript words could be placed on the spine clips. "
-            "Run transcript transcribe_media to cache the source transcripts first."
+            "Run transcript transcribe_media to cache the source transcripts first." + notes
         )
     default = source.with_name(f"{source.stem}_captions{source.suffix}")
     output = _publish(source, arguments.get("output_path"), default,
                       lambda path: modifier.save(str(path)))
-    result = f"Wrote {plural(count, 'caption')} to {output}"
-    if skipped:
-        result += "\n\n## Skipped Clips\n" + srv._markdown_table(["Clip", "Reason"], skipped)
-    return _common.text_result(result)
+    return _common.text_result(f"Wrote {plural(count, 'caption')} to {output}" + notes)
 
 
 async def handle_captions_to_srt(arguments: dict) -> list:
     """Write the project's captions as a zero-based SRT."""
     source, modifier, sequence = _project(arguments)
-    cues = captions.timeline_cues(sequence, modifier.resources)
+    language = arguments.get("language")
+    if language is not None and not isinstance(language, str):
+        raise ValueError("language must be a language tag such as en or fr-CA")
+    languages = sorted({captions.caption_language(caption) for caption in sequence.iter("caption")} - {""})
+    if language is None and len(languages) > 1:
+        raise ValueError(
+            "The timeline has captions in more than one language "
+            f"({', '.join(languages)}). Pass language to choose one."
+        )
+    cues = captions.timeline_cues(sequence, modifier.resources, language)
     if not cues:
-        return _common.text_result("No captions found on the timeline.")
+        wanted = f" in {language!r}; it has {', '.join(languages)}" if language and languages else ""
+        return _common.text_result(f"No captions found on the timeline{wanted}.")
     srt = segments_to_srt([cue._asdict() for cue in cues])
     output = _publish(source, arguments.get("output_path"), source.with_suffix(".srt"),
                       lambda path: path.write_text(srt, encoding="utf-8"))

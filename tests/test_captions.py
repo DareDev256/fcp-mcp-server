@@ -299,3 +299,54 @@ async def test_caption_writes_use_project_guard_sandbox_and_undo(cached):
     assert {r["action"] for r in records} >= {"transcript_to_captions", "captions_to_srt"}
     assert journal.undo(str(cached))[0]["undid"] == "captions_to_srt"
     assert not srt.exists()
+
+
+def _edit(source, change):
+    tree = ET.parse(source)
+    change(tree.findall(".//sequence/spine/asset-clip"))
+    tree.write(source, encoding="utf-8")
+
+
+async def test_a_second_run_does_not_stack_captions_of_the_same_language(cached):
+    written = await _generate(cached)
+    reply = await _call("transcript_to_captions", written)
+    assert "already has 4 captions" in reply and "en" in reply
+    assert not written.with_name("cut_captions_captions.fcpxml").exists()
+    # Another language is a different caption track, so it is allowed.
+    await _call("transcript_to_captions", written, language="fr")
+    both = ET.parse(written.with_name("cut_captions_captions.fcpxml"))
+    assert len(list(both.iter("caption"))) == 8
+
+
+async def test_srt_holds_one_language_and_asks_which_when_there_are_two(cached):
+    written = await _generate(cached)
+    await _call("transcript_to_captions", written, language="fr")
+    both = written.with_name("cut_captions_captions.fcpxml")
+    reply = await _call("captions_to_srt", both)
+    assert "en" in reply and "fr" in reply and "language" in reply
+    assert not both.with_suffix(".srt").exists()
+    await _call("captions_to_srt", both, language="fr")
+    assert both.with_suffix(".srt").read_text(encoding="utf-8").count("-->") == 4
+
+
+async def test_a_clip_too_short_for_its_speech_is_skipped_not_fatal(cached):
+    _edit(cached, lambda clips: clips[1].set("duration", "3/4s"))
+    reply = await _call("transcript_to_captions", cached)
+    written = cached.with_name("cut_captions.fcpxml")
+    assert written.is_file(), reply
+    assert "Skipped" in reply and "one-second" in reply
+    clips = ET.parse(written).findall(".//sequence/spine/asset-clip")
+    assert [len(clip.findall("caption")) for clip in clips] == [3, 0]
+
+
+@pytest.mark.parametrize("scale, counts", [(None, [0, 1]), ("0", [3, 1])])
+async def test_a_rate_conformed_clip_is_skipped_unless_scaling_is_off(cached, scale, counts):
+    def conform(clips):
+        node = ET.Element("conform-rate", srcFrameRate="60")
+        if scale:
+            node.set("scaleEnabled", scale)
+        clips[0].insert(0, node)
+    _edit(cached, conform)
+    written = await _generate(cached)
+    clips = ET.parse(written).findall(".//sequence/spine/asset-clip")
+    assert [len(clip.findall("caption")) for clip in clips] == counts
