@@ -199,7 +199,8 @@ def test_refused_on_the_way_closes_the_panel_and_saves_nothing(tmp_path, over, p
     with pytest.raises(FetchRefusedError) as refusal:
         _fetch(mac, tmp_path, project)
     assert says in str(refusal.value)
-    assert "save" not in mac.log and not mac.panel and not mac.sheet
+    late = [mac.panel_open() for _ in range(9)]  # nothing appears once it has let go
+    assert "save" not in mac.log and not any(late) and not mac.sheet
     assert mac.log[-1] == "give back" and list(tmp_path.iterdir()) == []
 
 
