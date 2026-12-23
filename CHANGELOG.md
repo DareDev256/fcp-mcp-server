@@ -10,7 +10,7 @@
   the same frames used twice, and `detect_media_silence` skips clips that play only their picture.
 - **FCP7 XML keeps the storyline's sound when sound sits on a lane below it.** It was left out, and the reply said
   so. The storyline now has the first audio track, the lanes below follow, and sound-only clips connected above
-  come last. Stills get no audio clip. A picture-only clip below the storyline is not written, and is named.
+  come last. Stills, and files that declare no sound, get no audio clip. A picture-only clip below the storyline is not written, and is named.
 - **`export_edl` lists sound-only clips in the reply** instead of writing them as picture events.
 
 

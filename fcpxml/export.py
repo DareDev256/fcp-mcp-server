@@ -67,6 +67,11 @@ def _heard(item) -> bool:
     return not (item.media and (item.media.still or item.media.src_enable == 'video'))
 
 
+def _file_is_silent(clip) -> bool:
+    """A clip playing everything in a file that declares no sound (a screen recording)."""
+    return _heard(clip) and bool(clip.media) and clip.media.src_enable == 'all' and not clip.media.has_audio
+
+
 def _named(elements: list) -> str:
     """Up to five element names, for a line that says which clips to check."""
     return _first_names([e.get('name') or e.tag for e in elements])
@@ -142,6 +147,9 @@ def omitted_from(root: ET.Element, timeline: Timeline, target: str) -> List[str]
         if upper := [c for c in timeline.connected_clips
                      if c.lane > 0 and c.media_path and _shown(c) and (c.media is None or c.media.has_audio)]:
             lines.append(f"Audio of {plural(len(upper), 'connected clip')} on upper lanes.")
+        if silent := [c for c in timeline.clips if c.media_path and _file_is_silent(c)]:
+            lines.append(f"Audio of {plural(len(silent), 'storyline clip')} whose file declares no sound: "
+                         f"{_first_names([c.name for c in silent])}.")
         if under := [c for c in timeline.connected_clips if c.lane < 0 and not _heard(c)]:
             lines.append(f"{plural(len(under), 'picture-only clip')} below the storyline: "
                          f"{_first_names([c.name for c in under])}.")
@@ -373,7 +381,7 @@ class DaVinciExporter:
             source_in = self._file_in(clip, tl.frame_rate)
             if _shown(clip):
                 place(video_tracks, 0, clip, clip.start.seconds)
-            if _heard(clip):
+            if _heard(clip) and not _file_is_silent(clip):
                 place(audio_tracks, 0, clip, clip.start.seconds)
 
         # Connected clips -> higher tracks, each at the position it PLAYS:
@@ -389,7 +397,7 @@ class DaVinciExporter:
                 place(audio_tracks, -cc.lane, cc, _seconds_at(cc))
             elif _shown(cc):
                 place(video_tracks, cc.lane, cc, _seconds_at(cc))
-            else:
+            elif _heard(cc):
                 place(audio_tracks, _SOUND_ABOVE + cc.lane, cc, _seconds_at(cc))
 
         return video_tracks, audio_tracks

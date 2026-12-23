@@ -154,6 +154,21 @@ async def test_exports_put_each_half_on_its_own_track(cut):
     names = [n.text for n in ET.parse(out).findall(".//sequence/media/audio/track/clipitem/name")]
     assert names == ["Music"]
 
+    # Neither does a still marked sound-only on an upper lane, nor a file that declares no sound.
+    path = cut(WHOLE.replace("/>", ">") + '<asset-clip ref="pic" lane="1" offset="1s" name="Card" start="0s" '
+               'duration="1s" srcEnable="audio"/></asset-clip>'
+               '<asset-clip ref="mute" offset="4s" name="Screen" start="0s" duration="2s"/>', "quiet")
+    path.write_text(path.read_text().replace("</resources>", '<asset id="pic" name="Card" start="0s" '
+                    'duration="0s" hasVideo="1"><media-rep kind="original-media" src="file:///card.png"/></asset>'
+                    '<asset id="mute" name="Screen" start="0s" duration="8s" hasVideo="1" format="r1"><media-rep '
+                    'kind="original-media" src="file:///screen.mov"/></asset></resources>'), encoding="utf-8")
+    out = path.with_name("quiet.xml")
+    reply = await _call("deliver", "export_fcp7_xml", path, output_path=str(out), confirm_unreviewed=True)
+    media = ET.parse(out).find(".//sequence/media")
+    assert [n.text for n in media.findall("video/track/clipitem/name")] == ["Talk", "Screen"]
+    assert [n.text for n in media.findall("audio/track/clipitem/name")] == ["Talk"]
+    assert "1 storyline clip whose file declares no sound: Screen" in reply
+
     # A cut with no sound at all gets no audio clips invented for it.
     silent = cut(WHOLE.replace("/>", ' srcEnable="video"/>'), "silent")
     out = silent.with_name("silent.xml")
