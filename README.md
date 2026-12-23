@@ -98,6 +98,13 @@ operation is its `action` (`find.find_footage` is the `find` tool with `"action"
 
 More prompts, and the chain of calls behind each one: [docs/TOOLS.md](docs/TOOLS.md#prompt-cookbook).
 
+## New in 0.46.0
+
+**Two fixes worth cutting again for.** At 23.98, 29.97 and 59.94 fps, cuts made from silence, a transcript or filler
+words landed early, by 0.6 s ten minutes into a clip. They land on the frame now: run them again from the original if
+you used them at those rates. And a clip whose sound you detached in Final Cut Pro 13 was black and silent in previews
+and missing from exports; both halves are read now. Details in [CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.45.0
 
 **Ask for the project you have open.** `watch.fetch_open_project` presses `File > Export XML` for you, saves the file
