@@ -52,6 +52,7 @@ from .models import (
 from .parser import original_media_rep
 from .rational import (
     fcp_frame_rate_name,
+    format_exact_seconds,
     format_seconds,
     frame_duration_attr,
     frame_duration_from_attr,
@@ -1680,6 +1681,159 @@ class FCPXMLModifier:
                 })
 
         return report
+
+    def snap_spine_cuts(
+        self,
+        marker_seconds: list,
+        max_shift_frames: int = 6,
+        prefer: str = "nearest",
+    ) -> Dict[str, Any]:
+        """Roll each primary-storyline cut onto the nearest marker.
+
+        A roll edit gives one side of the cut exactly the frames it takes
+        from the other. The timeline keeps its length, nothing after the cut
+        moves, and the incoming clip's ``start`` moves with its ``offset``,
+        so every frame still on screen is the one that was there before.
+
+        A roll that needs media the clip does not have, or whose media range
+        this cannot read, is skipped and reported, never forced. Markers and
+        connected items the cut passes over are handed to the clip that now
+        plays at that moment, at the same timeline position.
+
+        Returns ``considered``, ``moved``, ``already_aligned``,
+        ``out_of_range`` and ``skipped``, shaped as in
+        :meth:`snap_connected_clips`; every considered cut is in one bucket
+        and ``lane`` is 0.
+        """
+        frame = self._sequence_frame_duration()
+        origin = self.timeline_origin()
+        markers = sorted(m if isinstance(m, Fraction) else Fraction(str(m))
+                         for m in marker_seconds)
+        report: Dict[str, Any] = {
+            'considered': 0, 'moved': [], 'already_aligned': [],
+            'out_of_range': [], 'skipped': [],
+        }
+        # Every item, not only SPINE_ELEMENT_TAGS: leaving out an mc-clip
+        # would make the clips on either side of it look adjacent.
+        items = self._get_spine().findall('*')
+        for index in range(1, len(items)):
+            outgoing, incoming = items[index - 1], items[index]
+            if incoming.tag == 'transition' or (index == 1 and outgoing.tag == 'transition'):
+                continue  # counted once, from the transition's far side
+            report['considered'] += 1
+            cut = parse_seconds(incoming.get('offset', '0s')) - origin
+            where = {'name': incoming.get('name', incoming.tag), 'lane': 0,
+                     'at_seconds': float(cut)}
+
+            best = _nearest_marker(markers, cut, max_shift_frames * frame, prefer)
+            if best is None:
+                nearest = min((abs(m - cut) for m in markers), default=None)
+                report['out_of_range'].append({
+                    **where,
+                    'nearest_marker_frames': None if nearest is None else float(nearest / frame),
+                })
+                continue
+            shift_frames = to_frames(best - cut, frame)
+            if shift_frames == 0:
+                report['already_aligned'].append(where)
+                continue
+
+            shift = shift_frames * frame
+            around = items[max(0, index - 2):index + 2]
+            if any(item.tag == 'transition' for item in around):
+                reason = 'next to a transition'
+            else:
+                reason = self._roll_obstacle(outgoing, incoming, shift, frame)
+            if reason:
+                report['skipped'].append({**where, 'reason': reason})
+                continue
+            self._roll_cut(outgoing, incoming, shift, frame)
+            report['moved'].append({
+                **where, 'to_seconds': float(cut + shift), 'shift_frames': shift_frames,
+            })
+        return report
+
+    def _roll_obstacle(
+        self, outgoing: ET.Element, incoming: ET.Element, shift: Fraction, frame: Fraction,
+    ) -> Optional[str]:
+        """Why the cut between two spine items cannot roll by *shift*, or None."""
+        resources = _resource_index(self.root)
+        for item in (outgoing, incoming):
+            name = item.get('name', item.tag)
+            if item.get('offset') is None or item.get('duration') is None:
+                return f"{name} has no offset or duration of its own"
+            if item.find('timeMap') is not None:
+                return f"{name} is retimed"
+            if (item.get('audioStart') is None) != (item.get('audioDuration') is None):
+                return f"{name} has a partly written split edit"
+            asset = resources.get(item.get('ref', ''))
+            if item.get('start') is None and asset is not None and parse_seconds(asset.get('start')):
+                return f"{name} does not say where in its media it starts"
+
+        out_end = parse_seconds(outgoing.get('offset')) + parse_seconds(outgoing.get('duration'))
+        if out_end != parse_seconds(incoming.get('offset')):
+            return f"does not meet the end of {outgoing.get('name', outgoing.tag)}"
+
+        shrinking, growing = (incoming, outgoing) if shift > 0 else (outgoing, incoming)
+        if parse_seconds(shrinking.get('duration')) - abs(shift) < frame:
+            return f"would leave {shrinking.get('name', shrinking.tag)} under one frame"
+
+        name = growing.get('name', growing.tag)
+        if growing.tag in ('gap', 'title'):
+            return None  # synthesised, so there is always more of it
+        resource = resources.get(growing.get('ref', ''))
+        conformed = any(c.get('scaleEnabled', '1') != '0' for c in growing.findall('conform-rate'))
+        if growing.tag not in ('asset-clip', 'video', 'audio') or resource is None or conformed:
+            return f"cannot tell how much media {name} has to spare"
+        bounds = _media_bounds(growing, resources)
+        if bounds is None:
+            return None  # a still or a generator
+        start = parse_seconds(growing.get('start', '0s'))
+        if shift > 0 and start + parse_seconds(growing.get('duration')) + shift > bounds[1]:
+            return f"{name} has no media past its out point"
+        if shift < 0 and start + shift < bounds[0]:
+            return f"{name} has no media before its in point"
+        return None
+
+    @staticmethod
+    def _roll_cut(
+        outgoing: ET.Element, incoming: ET.Element, shift: Fraction, frame: Fraction,
+    ) -> None:
+        """Move the cut between two adjacent spine items by *shift* seconds."""
+        def write(value: Fraction) -> str:
+            # Source times may be on the media's own frame grid; keep them exact.
+            on_grid = (value / frame).denominator == 1
+            return format_seconds(value, frame) if on_grid else format_exact_seconds(value)
+
+        def clock(item: ET.Element) -> Fraction:
+            """What to add to a time on *item*'s local clock to get timeline time."""
+            return parse_seconds(item.get('offset')) - parse_seconds(item.get('start', '0s'))
+
+        # A roll changes neither clock, so these hold before and after it.
+        out_clock, in_clock = clock(outgoing), clock(incoming)
+        cut = parse_seconds(incoming.get('offset')) + shift
+        outgoing.set('duration', write(parse_seconds(outgoing.get('duration')) + shift))
+        incoming.set('duration', write(parse_seconds(incoming.get('duration')) - shift))
+        incoming.set('offset', write(cut))
+        incoming.set('start', write(cut - in_clock))
+
+        source, target = (incoming, outgoing) if shift > 0 else (outgoing, incoming)
+        source_clock, target_clock = (
+            (in_clock, out_clock) if shift > 0 else (out_clock, in_clock))
+        for child in list(source):
+            if child.tag in MARKER_XML_TAGS:
+                attr = 'start'
+            elif child.get('lane') not in (None, '0'):
+                attr = 'offset'
+            else:
+                continue
+            at = parse_seconds(child.get(attr, '0s')) + source_clock
+            # Only what the cut passed over: an item already anchored
+            # outside its clip is not this edit's to move.
+            if min(cut, cut - shift) <= at < max(cut, cut - shift):
+                source.remove(child)
+                child.set(attr, write(at - target_clock))
+                _dtd_insert(target, child)
 
     def _parse_time(self, tc: str) -> TimeValue:
         """Parse a timecode string to TimeValue."""

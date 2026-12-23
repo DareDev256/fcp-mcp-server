@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **`snap_to_beats` no longer breaks the primary storyline.** For anyone cutting to music on the spine: moving a cut
+  stretched one clip without trimming the next, which left overlaps or holes, changed the timeline's length and wrote
+  times off the frame grid. Each cut is now a roll edit, so length and sync are kept, and markers and connected items
+  the cut passes over stay where they were on the timeline. This changes its output. A cut next to a transition or a
+  retimed clip, or one that needs media the clip does not have or that cannot be judged (compound, multicam), is
+  skipped and named in the reply.
+
 ## [0.48.0] - 2026-12-23
 
 Minor release: three new operations (123 in the same 15 groups). Safe to take mid-cut: no existing operation
