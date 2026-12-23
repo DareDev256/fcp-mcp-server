@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+Minor release: four new operations (120 in the same 15 groups). Safe to take mid-cut: no existing operation
+changes its output unless you name a saved profile.
+
+### Added
+- **Learn from your finished cut.** Give `organize.learn_from_edit` a rough cut and the version you finished by hand.
+  It says which pauses you cut or put back, how much air you kept on each side, what you took out, restored or
+  reordered, and what it could not read. With ten or more pause edits it can propose `noise_db`, `min_silence` and
+  `padding`, scored on pauses it did not use to choose them, or say that it has nothing better than what you use now.
+  It reads files on this machine only, and saves and applies nothing.
+- **Named silence profiles.** `save_edit_profile`, `list_edit_profiles` and `delete_edit_profile`. A profile is used
+  only when a call to `detect_media_silence` or `remove_media_silence` names it.
+- Measured on simulated editors, not on people's cuts: on pauses not used for fitting, overlap with the editor's own
+  cuts went from 77% to 85% for a tight editor and from 49% to 82% for an airy one. An editor who keeps very different
+  air before and after speech gains little (62% to 65%), because there is one `padding` for both sides.
+
+### Changed
+- Shorter tool descriptions for `gen`, `index`, `scenes` and `view`.
+
 ## [0.46.0] - 2026-12-23
 
 Minor release: no new operations. Cuts made at 23.98, 29.97 and 59.94, and previews and exports of a clip whose
