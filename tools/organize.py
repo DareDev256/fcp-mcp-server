@@ -18,6 +18,7 @@ from fcpxml import journal
 from fcpxml.media_intel import media_src_to_path
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
+from tools import learn as _learn
 from tools import media as _media
 from tools._common import parse_project, text_result
 
@@ -239,6 +240,7 @@ ACTIONS = {
     "organize_roles": handle_organize_roles,
     "history": handle_history,
     "undo": handle_undo,
+    **_learn.ACTIONS,
 }
 
 DESCRIPTION = (
@@ -250,4 +252,4 @@ DESCRIPTION = (
     "operation for the file's folder (limit); undo (n) moves the outputs of the "
     "last n writes into the journal's undone/ folder — it never deletes and refuses "
     "when a file changed since it was written."
-)
+) + _learn.DESCRIPTION

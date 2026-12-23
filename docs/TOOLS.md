@@ -2,12 +2,12 @@
 
 The 15 groups, the operations each one dispatches to, the prompts that ship with the server, generative fill, MCP tasks and skills, timestamp parsing and the environment variables. This page was moved out of the README in 0.40.0 without cuts. Back to the [README](../README.md).
 
-Contents: [Groups](#tools), [All operations](#all-116-operations), [Built-in prompts](#pre-built-prompts), [Prompt cookbook](#prompt-cookbook), [An example health check](#an-example-health-check), [Generative fill](#generative-fill--quote-then-confirm-then-insert-v0260), [Tasks, questions and skills](#tasks-questions-and-skills-over-mcp-v0360), [Claude Code skill](#claude-code-skill), [Timestamp parsing](#timestamp-parsing--how-import-tools-place-markers), [Environment variables](#environment-variables).
+Contents: [Groups](#tools), [All operations](#all-120-operations), [Built-in prompts](#pre-built-prompts), [Prompt cookbook](#prompt-cookbook), [An example health check](#an-example-health-check), [Generative fill](#generative-fill--quote-then-confirm-then-insert-v0260), [Tasks, questions and skills](#tasks-questions-and-skills-over-mcp-v0360), [Claude Code skill](#claude-code-skill), [Timestamp parsing](#timestamp-parsing--how-import-tools-place-markers), [Environment variables](#environment-variables).
 
 ## Tools
 
 As of v0.19.0, the MCP tool list Claude sees by default is **15 grouped
-verbs**, not 116 flat tool names:
+verbs**, not 120 flat tool names:
 
 | Group | Covers |
 |-------|--------|
@@ -28,14 +28,14 @@ verbs**, not 116 flat tool names:
 | `gen` | **Generative fill behind a money gate** — `gen_quote` prices a job (fal Kling/Wan, Gemini Omni Flash; Runway/Luma honest stubs); `gen_fill_gap` / `gen_broll` / `gen_extend_clip` refuse without `quote_id` + `confirm=true`, a key, and a price under `FCP_MCP_GEN_MAX_USD`; the result is ffprobed, attached as a `generated` lane clip with a marker, DTD-checked and journaled |
 
 Each call has the same shape: `{"action": "trim_clip", "args": {...}}`. The
-`action` is one of the 116 operation names below; `args` is whatever that
+`action` is one of the 120 operation names below; `args` is whatever that
 tool always took. The group dispatches straight into the same handler — the
 behavior is identical, only the schema Claude sees up front is smaller. An
 unknown or cross-group action returns an error listing the valid actions for
 that group, so a wrong guess is recoverable in one turn.
 
 **Grouping is what's advertised, not what's callable.** `call_tool` resolves
-every one of the 116 operation names from a handler registry that doesn't care
+every one of the 120 operation names from a handler registry that doesn't care
 what `list_tools` chose to show — an existing MCP config that calls `trim_clip`
 directly keeps working with no changes. If you'd rather also see the flat tool
 schemas (e.g. for debugging, or a client that doesn't like the grouped shape),
@@ -51,9 +51,9 @@ total. The 33 operations that were born as group actions (`preview`, `watch`,
 schema and are reached through their group.
 The flat tools will not be removed before a 1.0 release.
 
-## All 116 Operations
+## All 120 Operations
 
-The 116 operations below are what the 15 groups in [Tools](#tools) dispatch
+The 120 operations below are what the 15 groups in [Tools](#tools) dispatch
 to — every `action` value the groups accept. The 78 flat-schema operations are
 still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 
@@ -87,11 +87,11 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 | **Watch** | 6 | Fetch the open project, or a saved one, out of Final Cut Pro; start/status/stop an export watch folder; pull the latest export and diff it |
 | **Index** | 3 | Analysis cache status (with age), build, clear |
 | **Scenes** | 3 | Detect shot boundaries, mark them, split on them |
-| **Organize** | 6 | Bulk keywords/ratings/roles, auto-proposed keywords, operation history, hash-checked undo |
+| **Organize** | 10 | Bulk keywords/ratings/roles, auto-proposed keywords, operation history, hash-checked undo; learn silence settings from a finished cut and keep them as named profiles |
 | **Find** | 4 | Shot search across transcript, metadata and vision tiers; warm the index; assemble a selects reel; list a drive's footage by shoot day (`find_footage`, read only) |
 | **View** | 2 | The MCP Apps timeline payload (`view_timeline`) and the clip inspector (`view_clip`) |
 | **Generative fill** | 4 | Quote a job, then fill a gap, add B-roll or extend a clip against a confirmed quote |
-| | **116** | |
+| | **120** | |
 
 <details>
 <summary><strong>Full tool reference (click to expand)</strong></summary>
@@ -458,6 +458,22 @@ SRT / VTT / YouTube chapters / plain transcript
 
 ### Why This Matters
 
+#### Learn from a finished cut
+`learn_from_edit` · `save_edit_profile` · `list_edit_profiles` · `delete_edit_profile` (actions of `organize`)
+
+`learn_from_edit` takes `rough` and `finished`, each a path or a list of the same length, and an optional
+`transcript` (a `_transcript.json`) that names what was said in the source you took out. It compares the
+two in source time, so blading or moving a clip is not a change, and reports pauses cut and put back, the
+air kept on each side, source taken out and restored, what plays in a new order, and every clip it could
+not read. When ten or more pause edits can be tested on the audio, it may propose `noise_db`, `min_silence`
+and `padding` for the silence actions, scored on pauses that were not used to choose them. If the rough
+was not cut with the default settings, pass the ones it was cut with, or their `profile`.
+
+It saves nothing. `save_edit_profile` (`name`, any of the three settings, `note`, `replace`) writes a profile;
+`detect_media_silence` and `remove_media_silence` use one only when the call passes `profile`, and the
+reply lists each value and where it came from. `delete_edit_profile` moves the file aside.
+`scripts/benchmark_learn_from_edit.py` measures all of this on simulated editors.
+
 Before v0.6.20, the 4-part SMPTE parser silently dropped frames — `01:00:10:12` became `3610.0s` instead of `3610.5s`. At 24fps, that's up to **~0.96 seconds** of drift per marker. If you imported a subtitle file with SMPTE timecodes, every marker was slightly off. This was subtle enough to pass QC but visible when scrubbing.
 
 ## Environment Variables
@@ -477,6 +493,7 @@ Before v0.6.20, the 4-part SMPTE parser silently dropped frames — `01:00:10:12
 | `FCP_MCP_INDEX` | No | `~/.fcp-mcp/index.db` | Where the analysis cache lives. `off` disables it entirely; every tool still works, it just recomputes. Any other value is a path |
 | `ELEVENLABS_API_KEY` | No | unset | Enables `backend: "elevenlabs"` on the transcript tools. Sent as the `xi-api-key` header and nowhere else; never read unless that backend is requested |
 | `FCP_MCP_JOURNAL` | No | `~/.fcp-mcp/journal/` | Where the operation ledger lives (paths and hashes, never content). `off` disables it — `history`/`undo` then say so and the `deliver` review gate refuses to certify anything |
+| `FCP_MCP_PROFILES` | No | `~/.fcp-mcp/profiles/` | Where the silence settings saved with `save_edit_profile` live, one private file each. `off` disables them. Any other value is a folder |
 | `FCP_MCP_VLM_MODEL` | No | `mlx-community/Qwen2-VL-2B-Instruct-4bit` | Hub id of the MLX vision model `find` captions shots with. Loaded offline only; a missing model is reported with its `hf download` command, never fetched |
 | `FCP_MCP_GEN_MAX_USD` | No | `5` | Per-call ceiling on the estimated cost of a `gen` generation. A quote over it says so; generation refuses. A malformed value raises rather than defaulting |
 | `FAL_KEY` | No | unset | Enables `gen` provider `fal` (Kling 2.5, Wan 2.5). Sent as `Authorization: Key …` to queue.fal.run only; never read unless a `gen` action runs |

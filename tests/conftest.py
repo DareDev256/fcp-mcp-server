@@ -35,6 +35,12 @@ def _isolated_journal(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_profiles(tmp_path, monkeypatch):
+    """Saved silence settings live under ``~/.fcp-mcp/``; tests keep their own."""
+    monkeypatch.setenv("FCP_MCP_PROFILES", str(tmp_path / "profiles"))
+
+
+@pytest.fixture(autouse=True)
 def _never_paint_the_operators_screen(monkeypatch, tmp_path):
     """The preview tools paint their pictures into a cmux pane beside the
     terminal when ~/.claude/hooks/cmux-image-preview.mjs exists. A test run

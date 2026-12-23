@@ -1840,6 +1840,7 @@ def _legacy_tool_list() -> list[Tool]:
                     "noise_db": {"type": "number", "default": -30.0, "description": "Silence threshold in dBFS, -120 to 0 (default -30)"},
                     "min_silence": {"type": "number", "default": 0.5, "description": "Minimum silence duration in seconds to report (default 0.5)"},
                     "clip_name": {"type": "string", "description": "Only analyze the clip with this name"},
+                    "profile": {"type": "string", "description": "Use the settings saved under this name (organize save_edit_profile). A value given in the call wins"},
                 },
                 "required": ["filepath"]
             }
@@ -1867,6 +1868,7 @@ def _legacy_tool_list() -> list[Tool]:
                     "min_silence": {"type": "number", "default": 0.5, "description": "Minimum silence duration in seconds to cut (default 0.5)"},
                     "padding": {"type": "number", "default": 0.05, "description": "Seconds of silence to keep on each side of a cut so edits breathe (default 0.05, max 5)"},
                     "clip_name": {"type": "string", "description": "Only cut silence in the clip with this name"},
+                    "profile": {"type": "string", "description": "Use the settings saved under this name (organize save_edit_profile). A value given in the call wins"},
                     "output_path": {"type": "string", "description": "Output path (default: adds _silence_removed suffix)"},
                 },
                 "required": ["filepath"]
@@ -5165,6 +5167,7 @@ TASK_ACTIONS = frozenset({
     "detect_scenes", "scenes_split", "detect_media_silence", "remove_media_silence",
     "detect_beats", "preview_render", "preview_check", "export_role_stems",
     "gen_fill_gap", "gen_broll", "gen_extend_clip", "look", "find_footage",
+    "learn_from_edit",
 })
 
 
