@@ -70,7 +70,7 @@ the whole cut, filmstrips with their waveforms, Final Cut's role colours, a glyp
 per marker kind, a playhead that snaps to cuts, buttons that call the other
 tools.
 
-**Cut it.** 15 grouped tools, 120 operations: trims, splits, silence removal,
+**Cut it.** 15 grouped tools, 123 operations: trims, splits, silence removal,
 markers from transcripts and beats, rough cuts, keyframes and speed ramps,
 transcript edits, cross-NLE export, and a push into a running Final Cut Pro.
 
@@ -97,6 +97,12 @@ operation is its `action` (`find.find_footage` is the `find` tool with `"action"
 | "Build a 60-second rough cut from the Interview clips and push it into Final Cut." | `generate.auto_rough_cut`, then `deliver.push_to_fcp` |
 
 More prompts, and the chain of calls behind each one: [docs/TOOLS.md](docs/TOOLS.md#prompt-cookbook).
+
+## New in 0.48.0
+
+**Know what changed since the client said yes.** Tell Claude a cut is approved. Later, ask what changed since then and
+get one plain sentence per change: "Wide shot" was trimmed at the end, "Hands" went from 100% to 200%. Ask for a
+receipt and the whole run fits on one page: asked, done, changed, checked, and how to undo each step.
 
 ## New in 0.47.0
 
@@ -326,7 +332,7 @@ it needs `mcp` 2.x.
 ## Tools
 
 Fifteen groups: `inspect`, `diagnose`, `edit`, `mark`, `generate`, `transcript`, `deliver`, `preview`, `watch`,
-`index`, `scenes`, `organize`, `find`, `view` and `gen`. What each covers, all 120 operations, the built-in
+`index`, `scenes`, `organize`, `find`, `view` and `gen`. What each covers, all 123 operations, the built-in
 prompts, the environment variables and the timestamp formats are in [docs/TOOLS.md](docs/TOOLS.md).
 
 Every call takes the grouped form — the tool name is the group, and the
@@ -358,7 +364,7 @@ run time, so there is no fixture to keep.*
 
 | Page | What is in it |
 |---|---|
-| [Tool reference](docs/TOOLS.md) | The 15 groups, all 120 operations, built-in prompts, prompt cookbook, generative fill, MCP tasks and skills, timestamp parsing, environment variables |
+| [Tool reference](docs/TOOLS.md) | The 15 groups, all 123 operations, built-in prompts, prompt cookbook, generative fill, MCP tasks and skills, timestamp parsing, environment variables |
 | [Preview pictures](docs/PREVIEW.md) | The `preview://` page, the labelled proof pictures, the MCP Apps timeline |
 | [How it works](docs/HOW-IT-WORKS.md) | What Claude reads, the round trip, Live mode, design rules, the code layout, the tests |
 | [When to use it](docs/COMPARE.md) | What it is good for, and how it compares with SpliceKit, CommandPost and other tools |

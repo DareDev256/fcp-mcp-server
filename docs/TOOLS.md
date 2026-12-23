@@ -2,12 +2,12 @@
 
 The 15 groups, the operations each one dispatches to, the prompts that ship with the server, generative fill, MCP tasks and skills, timestamp parsing and the environment variables. This page was moved out of the README in 0.40.0 without cuts. Back to the [README](../README.md).
 
-Contents: [Groups](#tools), [All operations](#all-120-operations), [Built-in prompts](#pre-built-prompts), [Prompt cookbook](#prompt-cookbook), [An example health check](#an-example-health-check), [Generative fill](#generative-fill--quote-then-confirm-then-insert-v0260), [Tasks, questions and skills](#tasks-questions-and-skills-over-mcp-v0360), [Claude Code skill](#claude-code-skill), [Timestamp parsing](#timestamp-parsing--how-import-tools-place-markers), [Environment variables](#environment-variables).
+Contents: [Groups](#tools), [All operations](#all-123-operations), [Built-in prompts](#pre-built-prompts), [Prompt cookbook](#prompt-cookbook), [An example health check](#an-example-health-check), [Generative fill](#generative-fill--quote-then-confirm-then-insert-v0260), [Tasks, questions and skills](#tasks-questions-and-skills-over-mcp-v0360), [Claude Code skill](#claude-code-skill), [Timestamp parsing](#timestamp-parsing--how-import-tools-place-markers), [Environment variables](#environment-variables).
 
 ## Tools
 
 As of v0.19.0, the MCP tool list Claude sees by default is **15 grouped
-verbs**, not 120 flat tool names:
+verbs**, not 123 flat tool names:
 
 | Group | Covers |
 |-------|--------|
@@ -28,14 +28,14 @@ verbs**, not 120 flat tool names:
 | `gen` | **Generative fill behind a money gate** — `gen_quote` prices a job (fal Kling/Wan, Gemini Omni Flash; Runway/Luma honest stubs); `gen_fill_gap` / `gen_broll` / `gen_extend_clip` refuse without `quote_id` + `confirm=true`, a key, and a price under `FCP_MCP_GEN_MAX_USD`; the result is ffprobed, attached as a `generated` lane clip with a marker, DTD-checked and journaled |
 
 Each call has the same shape: `{"action": "trim_clip", "args": {...}}`. The
-`action` is one of the 120 operation names below; `args` is whatever that
+`action` is one of the 123 operation names below; `args` is whatever that
 tool always took. The group dispatches straight into the same handler — the
 behavior is identical, only the schema Claude sees up front is smaller. An
 unknown or cross-group action returns an error listing the valid actions for
 that group, so a wrong guess is recoverable in one turn.
 
 **Grouping is what's advertised, not what's callable.** `call_tool` resolves
-every one of the 120 operation names from a handler registry that doesn't care
+every one of the 123 operation names from a handler registry that doesn't care
 what `list_tools` chose to show — an existing MCP config that calls `trim_clip`
 directly keeps working with no changes. If you'd rather also see the flat tool
 schemas (e.g. for debugging, or a client that doesn't like the grouped shape),
@@ -51,9 +51,9 @@ total. The 33 operations that were born as group actions (`preview`, `watch`,
 schema and are reached through their group.
 The flat tools will not be removed before a 1.0 release.
 
-## All 120 Operations
+## All 123 Operations
 
-The 120 operations below are what the 15 groups in [Tools](#tools) dispatch
+The 123 operations below are what the 15 groups in [Tools](#tools) dispatch
 to — every `action` value the groups accept. The 78 flat-schema operations are
 still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 
@@ -67,7 +67,7 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 | **Speed Curves** | 3 | Inspect, set and reset variable speed; [usage and limits](retiming.md) |
 | **Editing** | 9 | Markers, trim, reorder, transitions, speed, split |
 | **Batch Fixes** | 3 | Auto-fix flash frames, rapid trim, fill gaps |
-| **Comparison** | 1 | Diff two timelines — added/removed/moved/trimmed |
+| **Comparison** | 2 | Diff two timelines — added/removed/moved/trimmed; what changed since the version you approved |
 | **Reformat** | 1 | Aspect ratio conversion (9:16, 1:1, 4:5, custom) |
 | **Silence** | 2 | Detect and remove silence candidates (XML heuristics) |
 | **Media Intelligence** | 3 | Real silence detection + auto-removal (ffmpeg), musical beat detection (librosa) |
@@ -87,11 +87,11 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 | **Watch** | 6 | Fetch the open project, or a saved one, out of Final Cut Pro; start/status/stop an export watch folder; pull the latest export and diff it |
 | **Index** | 3 | Analysis cache status (with age), build, clear |
 | **Scenes** | 3 | Detect shot boundaries, mark them, split on them |
-| **Organize** | 10 | Bulk keywords/ratings/roles, auto-proposed keywords, operation history, hash-checked undo; learn silence settings from a finished cut and keep them as named profiles |
+| **Organize** | 12 | Bulk keywords/ratings/roles, auto-proposed keywords, operation history, hash-checked undo; learn silence settings from a finished cut and keep them as named profiles; record an approval; one receipt page per run |
 | **Find** | 4 | Shot search across transcript, metadata and vision tiers; warm the index; assemble a selects reel; list a drive's footage by shoot day (`find_footage`, read only) |
 | **View** | 2 | The MCP Apps timeline payload (`view_timeline`) and the clip inspector (`view_clip`) |
 | **Generative fill** | 4 | Quote a job, then fill a gap, add B-roll or extend a clip against a confirmed quote |
-| | **120** | |
+| | **123** | |
 
 <details>
 <summary><strong>Full tool reference (click to expand)</strong></summary>
@@ -115,7 +115,7 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 `fix_flash_frames` · `rapid_trim` · `fill_gaps`
 
 #### Comparison · Reformat · Silence
-`diff_timelines` · `reformat_timeline` · `detect_silence_candidates` · `remove_silence_candidates`
+`diff_timelines` · `changes_since` · `reformat_timeline` · `detect_silence_candidates` · `remove_silence_candidates`
 
 #### NLE Export — 2 tools
 `export_resolve_xml` (DaVinci Resolve FCPXML v1.9) · `export_fcp7_xml` (Premiere Pro / Resolve / Avid XMEML v5)
@@ -199,7 +199,7 @@ then `~/Movies/Fetched from Final Cut`. See [how they work](HOW-IT-WORKS.md).
 `detect_scenes` · `scenes_to_markers` · `scenes_split`
 
 #### v0.19.0 — Organize — 6 group actions
-`organize_keywords` (add / remove / replace over a selection by glob name, keyword or role) · `organize_rate` (favorite / rejected / clear) · `organize_roles` · `organize_auto` (proposes keywords from cached captions and transcripts; never transcribes; `apply=true` writes) · `history` (the operation ledger as a table with ages) · `undo` (moves the last N recorded outputs to `<journal>/undone/` — never deletes, refuses on hash mismatch)
+`organize_keywords` (add / remove / replace over a selection by glob name, keyword or role) · `organize_rate` (favorite / rejected / clear) · `organize_roles` · `organize_auto` (proposes keywords from cached captions and transcripts; never transcribes; `apply=true` writes) · `history` (the operation ledger as a table with ages) · `undo` (moves the last N recorded outputs to `<journal>/undone/` — never deletes, refuses on hash mismatch) · `approve` (records that the user approved a cut as it is now: path and sha256, no file changes) · `receipt` (one page about the last run: asked, done, changed, checks, undo; `write=true` saves it as HTML beside the project)
 
 #### v0.19.0 — Find — 4 group actions
 `find_shots` (tiered router — transcript, metadata, vision — with the tier and a `why` on every hit; at most 20 live captions per call) · `find_index` (warm transcripts, scenes and opt-in captions for every source, reporting each as done / skipped / unavailable) · `find_to_timeline` (assemble the hits into a `_found` selects reel under the diversity constraint) · `find_footage` (v0.40.0: a drive under /Volumes or a folder in your home folder, its video and photos by shoot day, newest first; read only; refuses private folders such as Library or .ssh; stops at `FCP_MAX_FOOTAGE_VISITS` names or 25 s and says so; files in iCloud are listed, not probed)

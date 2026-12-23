@@ -3,7 +3,9 @@
 ``organize_keywords`` / ``organize_rate`` / ``organize_roles`` apply one edit
 to every clip a selection matches and write a ``_organized`` copy. ``history``
 reads the folder's journal; ``undo`` parks the outputs of the last write
-operations (moves, never deletes — see ``fcpxml.journal``).
+operations (moves, never deletes — see ``fcpxml.journal``). ``approve`` records
+that a person said yes to a cut as it is now, which ``diagnose changes_since``
+compares with; ``receipt`` makes one page about the last run.
 """
 
 import json
@@ -12,9 +14,9 @@ from collections import Counter
 from pathlib import Path
 
 import tools
+from fcpxml import changes, journal, receipt
 from fcpxml import find as _find
 from fcpxml import index as _index
-from fcpxml import journal
 from fcpxml.media_intel import media_src_to_path
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
@@ -141,8 +143,8 @@ async def handle_undo(args: dict) -> list:
     if not journal.enabled():
         return text_result(_JOURNAL_OFF)
     n = int(args.get("n", 1))
-    if not (1 <= n <= 50):
-        raise ValueError("n must be between 1 and 50")
+    if not (1 <= n <= journal.MAX_UNDO):
+        raise ValueError(f"n must be between 1 and {journal.MAX_UNDO}")
     moved = journal.undo(filepath, n)
     if not moved:
         return text_result("Nothing to undo.")
@@ -150,6 +152,72 @@ async def handle_undo(args: dict) -> list:
     for e in moved:
         lines.append(f"- {e['undid']}: {Path(e['output']['path']).name} moved to {e['moved_to']}")
     return text_result("\n".join(lines))
+
+
+async def handle_approve(args: dict) -> list:
+    """Record that a person approved this cut as it is now. Writes no file."""
+    srv = tools.server_module()
+    filepath = srv._validate_filepath(args["filepath"])
+    if not journal.enabled():
+        return text_result(f"Refused: an approval has nowhere to go. {_JOURNAL_OFF}")
+    parse_project(filepath)  # a file with no timeline cannot be an approved cut
+    entry = journal.approve(filepath, str(args.get("note") or "").strip()[:500])
+    watched = "" if journal.reviewed(filepath) else (
+        " No rendered preview of this version is on record, so exports still ask for one."
+    )
+    return text_result(
+        f"**Approved**: {Path(filepath).name}, as it is now. No file was changed.\n"
+        f"sha256: {entry['input']['sha256']}\n"
+        f"Later, diagnose changes_since on any newer cut says what changed since this version. "
+        f"Keep this file as it is; the journal holds its hash, not a copy.{watched}"
+    )
+
+
+def _check_now(path: str) -> dict:
+    """The checks validate_timeline runs, on one file, for the receipt."""
+    srv = tools.server_module()
+    try:
+        _, tl = srv._require_timeline(path)
+        _, issues, _ = srv._diagnose(tl)
+    except Exception as exc:  # the page must still be made, and say this
+        return {"verdict": f"The checks could not run ({type(exc).__name__}).", "issues": []}
+    return {"verdict": f"{srv._verdict(issues)}: {srv._tally_text(issues)}.",
+            "issues": [(v, at, what) for v, at, what, _ in srv._by_severity(issues)]}
+
+
+async def handle_receipt(args: dict) -> list:
+    """One page about the last run in this folder: asked, done, changed,
+    checked, and how to undo it. Writes a file only with write=true."""
+    srv = tools.server_module()
+    filepath = srv._validate_filepath(args["filepath"])
+    if not journal.enabled():
+        return text_result(_JOURNAL_OFF)
+    gap = args.get("gap_minutes", receipt.DEFAULT_GAP_MINUTES)
+    if isinstance(gap, bool) or not isinstance(gap, (int, float)) or not 1 <= gap <= 10080 or gap != int(gap):
+        raise ValueError(f"gap_minutes must be a whole number from 1 to 10080, got {gap!r}")
+    since = None if args.get("since") is None else receipt.parse_since(args["since"], time.time())
+    out = ""
+    if args.get("write"):
+        out = args.get("output_path") or receipt.free_path(filepath)
+        if not str(out).lower().endswith(".html"):
+            raise ValueError("output_path must end in .html")
+        # Not noted for the journal: a page about the run is not a step of it,
+        # and a row for it would shift every undo count the page prints.
+        out = srv._validate_output_path(out, anchor_dir=str(Path(filepath).parent), note_output=False)
+    facts = receipt.build(filepath, request=args.get("request") or "", gap_minutes=gap, since=since, check=_check_now)
+    if facts is None:
+        if since is not None and journal.records(filepath):
+            return text_result("Nothing was recorded for this folder since then. organize history lists what came before.")
+        return text_result(f"No operations are recorded for the folder of {Path(filepath).name}.")
+    page = receipt.to_markdown(facts)
+    if out:
+        try:
+            with open(out, "x", encoding="utf-8") as handle:  # x: never over an existing file
+                handle.write(receipt.to_html(facts))
+        except FileExistsError:
+            raise ValueError(f"a file is already there, and a receipt never overwrites one: {out}") from None
+        page += f"\nWritten: {changes.md_code(out)}\n"
+    return text_result(page)
 
 
 def _derivable_text(media_path: str):
@@ -240,6 +308,8 @@ ACTIONS = {
     "organize_roles": handle_organize_roles,
     "history": handle_history,
     "undo": handle_undo,
+    "approve": handle_approve,
+    "receipt": handle_receipt,
     **_learn.ACTIONS,
 }
 
@@ -251,5 +321,6 @@ DESCRIPTION = (
     "video_role); each writes a _organized copy. history lists every recorded "
     "operation for the file's folder (limit); undo (n) moves the outputs of the "
     "last n writes into the journal's undone/ folder — it never deletes and refuses "
-    "when a file changed since it was written."
+    "when a file changed since it was written. approve marks an approved cut; "
+    "receipt (request, write): one page on the last run."
 ) + _learn.DESCRIPTION

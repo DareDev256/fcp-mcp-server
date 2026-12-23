@@ -11,6 +11,7 @@ import server
 import tools
 
 ADVERTISED = {"organize_keywords", "organize_rate", "organize_roles", "history", "undo", "organize_auto",
+              "approve", "receipt",
               "learn_from_edit", "save_edit_profile", "list_edit_profiles", "delete_edit_profile"}
 
 

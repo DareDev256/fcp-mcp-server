@@ -43,6 +43,7 @@ SURFACES = [
     "fcpxml/timeline_app.py",
     "fcpxml/proofs.py",
     "fcpxml/raster.py",
+    "fcpxml/receipt.py",
     "demo/hero/build.py",
     "demo/hero/record.js",
     "scripts/social_card.py",

@@ -4281,6 +4281,7 @@ from tools.captions import (  # noqa: E402
     handle_captions_to_srt,
     handle_transcript_to_captions,
 )
+from tools.changes import handle_changes_since  # noqa: E402
 from tools.clip_edits import (  # noqa: E402
     handle_copy_filters,
     handle_edit_markers,
@@ -4602,6 +4603,7 @@ TOOL_HANDLERS = {
     "export_role_stems": handle_export_role_stems,
     # Timeline Diff (v0.5.0)
     "diff_timelines": handle_diff_timelines,
+    "changes_since": handle_changes_since,
     # Social Media Reformat (v0.5.0)
     "reformat_timeline": handle_reformat_timeline,
     # Silence Detection (v0.5.0)
@@ -4666,7 +4668,7 @@ TOOL_GROUPS: dict[str, dict] = {
             "validate_timeline", "detect_gaps", "detect_duplicates",
             "detect_flash_frames", "detect_silence_candidates",
             "detect_media_silence", "detect_beats", "find_short_cuts",
-            "find_long_clips", "diff_timelines",
+            "find_long_clips", "diff_timelines", "changes_since",
         ],
     },
     "edit": {
