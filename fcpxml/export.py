@@ -121,7 +121,13 @@ def omitted_from(root: ET.Element, timeline: Timeline, target: str) -> List[str]
     if unwritten:
         lines.append(f"{plural(len(unwritten), 'storyline item')} not written at all: {_named(unwritten)}.")
     # A <clip> read through to its own media is written like any other clip.
-    if found := [e for e in tagged('ref-clip', 'mc-clip', 'sync-clip', 'clip') if played_by(e)[1] is None]:
+    files = {asset.get('id') for asset in root.iter('asset')}
+
+    def read(e: ET.Element) -> bool:
+        part, half = played_by(e)
+        return half is not None and part.get('ref') in files
+
+    if found := [e for e in tagged('ref-clip', 'mc-clip', 'sync-clip', 'clip') if not read(e)]:
         lines.append(
             f"{plural(len(found), 'compound, multicam or container clip')}: {_named(found)}. "
             f"Contents are not inlined; each is missing or stands as one clip on the first "

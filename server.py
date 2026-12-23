@@ -4116,7 +4116,8 @@ async def handle_list_roles(arguments: dict) -> Sequence[TextContent]:
     for cc in tl.connected_clips:
         if cc.role:
             # Determine type from clip_type
-            if cc.clip_type in ('audio', 'audio-clip') or (cc.media and cc.media.src_enable == 'audio'):
+            # A <clip>'s role is read from the <audio> inside it.
+            if cc.clip_type in ('audio', 'audio-clip', 'clip') or (cc.media and cc.media.src_enable == 'audio'):
                 audio_roles[cc.role] = audio_roles.get(cc.role, 0) + 1
             else:
                 video_roles[cc.role] = video_roles.get(cc.role, 0) + 1

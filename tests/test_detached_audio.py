@@ -287,15 +287,44 @@ def test_a_clip_is_read_through_to_the_media_inside_it(cut):
      '<timept time="8s" value="4s" interp="linear"/></timeMap></video>\n<clip lane'),
     ('duration="8s"/>\n<clip lane', 'duration="8s"><audio ref="roll" offset="0s" lane="-1" duration="8s"/></video>\n<clip lane'),
     ('duration="8s"/>\n<clip lane', 'duration="8s"/><asset-clip ref="roll" offset="8s" duration="1s"/>\n<clip lane'),
-], ids=["slipped", "retimed", "two files", "a clip after it"])
+    ('duration="8s"/>\n<clip lane', 'duration="3s"/>\n<clip lane'),
+    ('duration="8s"/>\n<clip lane', 'duration="8s"><audio ref="cam" lane="-1" offset="2s" start="2s" duration="1s"/></video>\n<clip lane'),
+    ('duration="8s"/>\n<clip lane', 'duration="8s"><title name="T" lane="1" offset="1s" duration="1s"/></video>\n<clip lane'),
+    ('<video ref="cam"', '<video'),
+    ('ref="cam" offset="0s" start="0s"', 'ref="cam" offset="2s" start="0s"'),
+    ('ref="cam" offset="0s" start="0s"', 'ref="cam" offset="1s" start="1s"'),
+    ('duration="8s"/>\n<clip lane', 'duration="8s"><asset-clip ref="cam" lane="1" offset="0s" duration="8s"/></video>\n<clip lane'),
+], ids=["slipped", "retimed", "two files", "a clip after it", "shorter", "a piece of sound", "a title on the part", "no file", "late",
+        "starts inside", "a clip on the part"])
 def test_what_one_clip_cannot_say_stays_unresolved(cut, change):
     assert change[0] in FINAL_CUT
     (talk,), _ = _clips(cut(FINAL_CUT.replace(change[0], change[1], 1)))
     assert talk.media_path == "" and talk.media is None
 
 
-async def test_roles_and_stems_hold_the_detached_sound(cut):
-    path = cut(FINAL_CUT)
+def test_a_part_that_is_switched_off_is_not_played(cut):
+    audio = '<audio ref="cam" lane="-1" offset="0s" start="0s" duration="8s"{off} role="dialogue.dialogue-1"/>'
+    muted = '<clip offset="0s" name="Talk" start="0s" duration="4s"><video ref="cam" offset="0s" start="0s" duration="8s">'
+    muted += audio.format(off=' enabled="0"') + "</video></clip>"
+    (clip,), _ = _clips(cut(muted))
+    assert (clip.media.has_video, clip.media.has_audio, clip.audio_role) == (True, False, "")
+
+
+async def test_the_role_is_the_part_s_own_and_an_audio_role(cut):
+    host = ('<clip{lane} offset="0s" name="Host" start="0s" duration="4s">'
+            '<video ref="cam" offset="0s" start="0s" duration="8s"><audio ref="cam" lane="-1" offset="0s" start="0s" '
+            'duration="8s" role="dialogue.Host"/></video>{more}</clip>')
+    music = '<audio ref="roll" lane="-2" offset="0s" start="0s" duration="4s" role="music.Bed"/>'
+    (clip,), _ = _clips(cut(host.format(lane="", more="").replace('<video', music + '<video')))
+    assert clip.audio_role == "dialogue.Host"
+    path = cut(host.format(lane="", more=host.format(lane=' lane="1"', more="")), "two")
+    audio, video = (await _call("inspect", "list_roles", path)).split("## Video Roles")
+    assert "| dialogue.Host | 2 |" in audio and "dialogue" not in video
+
+
+@pytest.mark.parametrize("spine", [DETACHED, FINAL_CUT], ids=["srcEnable", "final cut"])
+async def test_roles_and_stems_hold_the_detached_sound(cut, spine):
+    path = cut(spine)
     roles = await _call("inspect", "list_roles", path)
     assert "| dialogue | 1 |" in roles.split("## Video Roles")[0]
     stems = await _call("deliver", "export_role_stems", path, confirm_unreviewed=True)
@@ -309,6 +338,11 @@ async def test_an_export_names_only_the_containers_it_could_not_read(cut):
     assert "container clip" not in reply
     slipped = cut(FINAL_CUT.replace('offset="0s" start="0s" duration="8s"/>', 'offset="0s" start="2s" duration="8s"/>', 1), "slipped")
     reply = await _call("deliver", "export_fcp7_xml", slipped, output_path=str(path.with_name("b.xml")),
+                        confirm_unreviewed=True)
+    assert "1 compound, multicam or container clip: Talk" in reply
+    # A generator inside a <clip> is no file: still named.
+    drawn = cut(FINAL_CUT.split("<clip lane")[0].replace('ref="cam"', 'ref="r1"') + "</clip>", "drawn")
+    reply = await _call("deliver", "export_fcp7_xml", drawn, output_path=str(path.with_name("c.xml")),
                         confirm_unreviewed=True)
     assert "1 compound, multicam or container clip: Talk" in reply
 

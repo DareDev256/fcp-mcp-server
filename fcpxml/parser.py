@@ -49,6 +49,9 @@ _CONNECTED_STORYLINE_TAGS = ('spine', 'storyline')
 # Tags whose media path comes from a <media> resource rather than an <asset>.
 _MEDIA_REF_TAGS = ('mc-clip', 'ref-clip')
 
+# The longest a part inside a <clip> may fall short of it: rounding, not a cut.
+_A_FRAME = Fraction(1, 24)
+
 # Spine elements that occupy primary-storyline time without being a clip the
 # timeline model carries. Each still pushes every later element along by its
 # duration; skipping one moved every clip after a spine title early by the
@@ -85,36 +88,23 @@ def original_media_rep(asset: ET.Element) -> Optional[ET.Element]:
     )
 
 
-def played_by(elem: ET.Element) -> tuple:
-    """(the element that names the media *elem* plays, which half it plays).
-
-    Usually *elem* itself. A ``<clip>`` names no media: Final Cut writes one
-    when the picture and the sound of a clip are handled apart (Detach
-    Audio, in 13.0.1: a ``<clip>`` holding only ``<video>``, and on lane -1
-    a ``<clip>`` holding ``<gap><audio/></gap>``), and the media is on the
-    ``<video>`` and ``<audio>`` inside. It is read from there when they all
-    play one asset, in step with the clip's own clock. Anything else (two
-    files, a slipped or retimed half) stays unresolved, as it was: one
-    Clip cannot say it, and a wrong picture is worse than a named gap.
-    Items with a lane directly under the ``<clip>`` are connected clips.
-    """
-    if elem.tag != 'clip' or elem.get('ref'):
-        return elem, None
+def _parts_of(elem: ET.Element) -> list:
+    """The ``<video>`` and ``<audio>`` a ``<clip>`` plays, or [] when one Clip
+    cannot say it. See :func:`played_by`."""
     found = []
 
     def walk(parent: ET.Element, shift: Fraction) -> bool:
         for child in parent:
-            if child.tag not in ('video', 'audio', 'gap'):
-                if child.tag in _CONNECTED_CLIP_TAGS + _CONNECTED_STORYLINE_TAGS and child.get('lane') is None:
-                    return False
+            if child.tag not in _CONNECTED_CLIP_TAGS + _CONNECTED_STORYLINE_TAGS + ('gap',):
                 continue
             if parent is elem and child.get('lane') is not None:
                 continue
-            if child.find('timeMap') is not None:
+            if child.tag not in ('video', 'audio', 'gap') or child.find('timeMap') is not None:
                 return False
             step = shift + parse_seconds(child.get('start')) - parse_seconds(child.get('offset'))
-            if child.tag != 'gap':
-                if step != 0:
+            if child.tag != 'gap' and child.get('enabled', '1') != '0':
+                begins = parse_seconds(child.get('start'))
+                if step != 0 or begins > opens or begins + parse_seconds(child.get('duration')) + _A_FRAME < closes:
                     return False
                 found.append(child)
             if not walk(child, step):
@@ -122,13 +112,36 @@ def played_by(elem: ET.Element) -> tuple:
         return True
 
     try:
+        opens = parse_seconds(elem.get('start'))
+        closes = opens + parse_seconds(elem.get('duration'))
         whole = walk(elem, Fraction(0))
     except ValueError:
-        whole = False
-    if not whole or len({child.get('ref', '') for child in found}) != 1:
+        return []
+    return found if whole and len({child.get('ref') for child in found}) == 1 else []
+
+
+def played_by(elem: ET.Element) -> tuple:
+    """(the element that names the media *elem* plays, which half it plays).
+
+    Usually *elem* itself. A ``<clip>`` names no media: Final Cut writes one
+    when the picture and the sound of a clip are handled apart (Detach Audio,
+    in 13.0.1: a ``<clip>`` holding only ``<video>``, and on lane -1 a
+    ``<clip>`` holding ``<gap><audio/></gap>``), and the media is on the
+    ``<video>`` and ``<audio>`` inside. It is read from there when they all
+    play one asset, for the clip's whole length, in step with its clock; a
+    switched-off part is not played. Anything else (two files, a slipped,
+    retimed or shorter half, something connected to a part) stays unresolved,
+    as it was: one Clip cannot say it, and a wrong picture is worse than a
+    named gap. Items with a lane directly under the ``<clip>`` are connected
+    clips.
+    """
+    if elem.tag != 'clip' or elem.get('ref'):
         return elem, None
-    halves = {child.tag for child in found}
-    return found[0], halves.pop() if len(halves) == 1 else 'all'
+    parts = _parts_of(elem)
+    if not parts:
+        return elem, None
+    halves = {part.tag for part in parts}
+    return parts[0], halves.pop() if len(halves) == 1 else 'all'
 
 
 class FCPXMLParser:
@@ -328,9 +341,9 @@ class FCPXMLParser:
         ("dialogue.dialogue-1"); that is the main role."""
         if elem.get('audioRole'):
             return elem.get('audioRole')
-        if played_by(elem)[1] in (None, 'video'):
+        if elem.tag != 'clip':
             return ''
-        role = next((a.get('role') for a in elem.iter('audio') if a.get('role')), '')
+        role = next((p.get('role') for p in _parts_of(elem) if p.tag == 'audio' and p.get('role')), '')
         main, _, part = role.partition('.')
         return main if part == f'{main}-1' else role
 
