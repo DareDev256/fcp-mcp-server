@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+Minor release: two new operations (116 in the same 15 groups). Safe to take mid-cut: no existing operation
+changes its output.
+
+### Added
+- **Fetch the project open in Final Cut Pro.** `watch.fetch_open_project` presses `File > Export XML` for you
+  through macOS Accessibility, saves under a new name, checks that the file holds one project, and puts the app
+  you were in back in front. It changes nothing in the project and never replaces a file. It refuses when Final
+  Cut is closed, a dialog is open, nothing is in the timeline, or the open project is not the one you named. macOS
+  asks once for the Accessibility permission. Tried in Final Cut Pro 13.0.1 on a small test library:
+  `docs/fetch-validation.md` has each case and its time. The idea was studied in Edit Twin by Alyssa's World (MIT);
+  this is a separate implementation.
+- **Read a project out of a library without touching the screen.** `watch.fetch_project` (Final Cut Pro 13.0 or
+  later) copies the library's databases, never its media, and lets Apple's own `fcptool` export the project from
+  the copy. The library itself is only read.
+
 ## [0.44.0] - 2026-12-23
 
 Minor release: no new operations. Previews, counts and exports of a cut with detached or muted sound come out

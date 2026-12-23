@@ -95,6 +95,16 @@ def _titles(titles) -> str:
     return "{" + ", ".join(_quote(t) for t in titles) + "}"
 
 
+def _find_item(menu: str, titles, name: str, then: str) -> str:
+    """Script text: for each item of *menu* called one of *titles*, run *then*
+    with *name* set to it. The names are read in one go: asking item by item
+    took 10 s for Final Cut's menus."""
+    return (f"set {name}Names to name of menu items of {menu}\n"
+            f"repeat with {name}At from 1 to count of {name}Names\n"
+            f"if (item {name}At of {name}Names) is in {_titles(titles)} then\n"
+            f"set {name} to menu item {name}At of {menu}\n{then}\nend if\nend repeat\n")
+
+
 # AppleScript handlers every script starts with. AppKit gives the save panel,
 # its fields and its buttons fixed identifiers in every language.
 _HANDLERS = """on ident(e)
@@ -194,12 +204,11 @@ class Desktop:
         return found
 
     def _menu(self, then: str, titles=EXPORT_TITLES) -> str:
-        """Run *then* with ``i`` set to the File menu's Export XML item."""
+        """Run *then* with ``i`` set to the menu item called one of *titles*."""
         return self._in_app(
             "repeat with b in menu bar items of menu bar 1\n"
-            "repeat with i in menu items of menu 1 of b\n"
-            f"if (name of i as text) is in {_titles(titles)} then\n{then}\nend if\n"
-            'end repeat\nend repeat\nreturn "missing"')
+            + _find_item("menu 1 of b", titles, "i", then) +
+            'end repeat\nreturn "missing"')
 
     def export_item(self) -> str:
         """"enabled", "disabled" or "missing": File > Export XML right now."""
@@ -247,14 +256,9 @@ class Desktop:
         """Window > Go To > Timeline. It moves the focus and nothing else.
         "Timeline" also names a show/hide item in another submenu, so the
         parent's title is matched too."""
-        return self._in_app(
-            "repeat with b in menu bar items of menu bar 1\n"
-            "repeat with i in menu items of menu 1 of b\n"
-            f"if (name of i as text) is in {_titles(GO_TO_TITLES)} and (count of menus of i) > 0 then\n"
-            "repeat with t in menu items of menu 1 of i\n"
-            f"if (name of t as text) is in {_titles(TIMELINE_TITLES)} then\n"
-            'if not (enabled of t) then return "no"\nclick t\nreturn "yes"\nend if\n'
-            'end repeat\nend if\nend repeat\nend repeat\nreturn "no"') == "yes"
+        go = _find_item("menu 1 of i", TIMELINE_TITLES, "t",
+                        'if not (enabled of t) then return "no"\nclick t\nreturn "yes"')
+        return self._menu(f"if (count of menus of i) > 0 then\n{go}end if", GO_TO_TITLES) == "yes"
 
     def press_export(self) -> bool:
         return self._menu('click i\nreturn "clicked"') == "clicked"

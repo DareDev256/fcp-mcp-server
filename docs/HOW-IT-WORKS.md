@@ -75,7 +75,7 @@ Claude: ✓ Generated RoughCut.fcpxml (8 clips, 0:54)
 
 - `watch.fetch_open_project` exports the timeline you have open. Apple offers no
   scripted export from the running app, so it presses `File > Export XML` for you
-  through macOS Accessibility: Final Cut comes forward for a few seconds, the file is
+  through macOS Accessibility: Final Cut comes forward (14 to 20 seconds on a busy Mac), the file is
   saved under a new name, and the app you were in comes back. It refuses when Final Cut is
   closed, a dialog is open, or what came out is not one project. macOS asks you once
   to switch on Accessibility for the app your AI client runs in.

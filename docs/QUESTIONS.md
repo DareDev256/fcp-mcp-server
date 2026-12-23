@@ -28,6 +28,11 @@ new `vsa-motion-blur` mode is written to the file, but in one test at 150% Final
 Cut exported the clip as `nearest-neighbor`, so check Video Quality after you
 import. Camera footage has **not** been checked yet.
 
+On 2026-12-23, in 13.0.1, captions from `transcript_to_captions` and both kinds of retake cut
+opened in Final Cut on a generated clip, and the J-cut came back out unchanged. The new
+`Trim > Detect Edits` leaves ordinary cuts in the XML, so every tool here reads them as it
+reads any cut. [The run](fetch-validation.md).
+
 ## Does it work on my multicam project?
 
 Multicam clips in the XML are read, including connected multicam clips on a gap
