@@ -294,8 +294,9 @@ def test_a_clip_is_read_through_to_the_media_inside_it(cut):
     ('ref="cam" offset="0s" start="0s"', 'ref="cam" offset="2s" start="0s"'),
     ('ref="cam" offset="0s" start="0s"', 'ref="cam" offset="1s" start="1s"'),
     ('duration="8s"/>\n<clip lane', 'duration="8s"><asset-clip ref="cam" lane="1" offset="0s" duration="8s"/></video>\n<clip lane'),
+    ('duration="8s"/>\n<clip lane', 'duration="8s"><conform-rate srcFrameRate="60"/></video>\n<clip lane'),
 ], ids=["slipped", "retimed", "two files", "a clip after it", "shorter", "a piece of sound", "a title on the part", "no file", "late",
-        "starts inside", "a clip on the part"])
+        "starts inside", "a clip on the part", "conformed"])
 def test_what_one_clip_cannot_say_stays_unresolved(cut, change):
     assert change[0] in FINAL_CUT
     (talk,), _ = _clips(cut(FINAL_CUT.replace(change[0], change[1], 1)))
@@ -320,6 +321,11 @@ async def test_the_role_is_the_part_s_own_and_an_audio_role(cut):
     path = cut(host.format(lane="", more=host.format(lane=' lane="1"', more="")), "two")
     audio, video = (await _call("inspect", "list_roles", path)).split("## Video Roles")
     assert "| dialogue.Host | 2 |" in audio and "dialogue" not in video
+    # A picture-only <clip> has no sound to take a role from.
+    picture = ('<clip lane="1" offset="0s" name="Cutaway" start="0s" duration="4s" videoRole="video.B">'
+               '<video ref="cam" offset="0s" start="0s" duration="8s"/></clip>')
+    audio, video = (await _call("inspect", "list_roles", cut(host.format(lane="", more=picture), "three"))).split("## Video Roles")
+    assert "video.B" in video and "video.B" not in audio
 
 
 @pytest.mark.parametrize("spine", [DETACHED, FINAL_CUT], ids=["srcEnable", "final cut"])

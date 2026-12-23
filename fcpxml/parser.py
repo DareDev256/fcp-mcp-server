@@ -99,7 +99,9 @@ def _parts_of(elem: ET.Element) -> list:
                 continue
             if parent is elem and child.get('lane') is not None:
                 continue
-            if child.tag not in ('video', 'audio', 'gap') or child.find('timeMap') is not None:
+            if child.tag not in ('video', 'audio', 'gap'):
+                return False
+            if child.find('timeMap') is not None or child.find('conform-rate') is not None:
                 return False
             step = shift + parse_seconds(child.get('start')) - parse_seconds(child.get('offset'))
             if child.tag != 'gap' and child.get('enabled', '1') != '0':
