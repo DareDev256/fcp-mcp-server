@@ -5,10 +5,14 @@ An operator staring at a stalled prompt with no instruction is the failure mode
 this group exists to remove, not to reproduce.
 """
 
+import asyncio
+import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict
 
-from fcpxml import bridges
+import tools
+from fcpxml import bridges, fcp_fetch, fcp_library, interactive, live
 from fcpxml.diff import compare_timelines, format_diff
 from fcpxml.watchfolder import Watcher, default_watch_dir
 from tools._common import text_result
@@ -17,6 +21,8 @@ from tools._common import text_result
 # is one long-lived process serving one operator; a per-call watcher would
 # re-baseline every time and could never detect anything.
 _STATE: Dict[str, Any] = {}
+# The person said yes to Final Cut coming forward. Outlives watch_stop.
+_SCREEN: Dict[str, bool] = {}
 
 
 async def handle_watch_start(args: dict):
@@ -100,7 +106,82 @@ async def handle_watch_pull(args: dict):
     return text_result("\n".join(lines))
 
 
+def _fetch_folder(args: dict) -> Path:
+    """Where a fetched project goes: the folder asked for, else the watch
+    folder, the projects folder, or ~/Movies/Fetched from Final Cut."""
+    srv = tools.server_module()
+    asked = args.get("directory") or default_watch_dir() or os.environ.get("FCP_PROJECTS_DIR")
+    if asked is None and srv.LIST_ROOTS:
+        asked = srv.LIST_ROOTS[0]
+    if asked is None:
+        # Created when there is something to put in it, not before.
+        return Path.home() / "Movies" / "Fetched from Final Cut"
+    return Path(srv._validate_directory(os.path.expanduser(asked), allowed_roots=srv.LIST_ROOTS or None))
+
+
+async def _may_take_the_screen() -> bool:
+    """Ask once per server that Final Cut may come forward, where a dialog can
+    be shown. Where it cannot, the tool call itself is the person's yes."""
+    if _SCREEN.get("ok") or not interactive.can_ask():
+        return True
+    answer = await interactive.ask(
+        "screen",
+        "To fetch the open project, Final Cut Pro comes to the front for a few seconds while File > Export XML is "
+        "pressed for you. Nothing in your project changes. Go ahead?",
+        interactive.choice_schema("screen", "Final Cut Pro", [
+            ("yes", "Yes, now and for the rest of this session"), ("no", "No")]),
+    )
+    if answer.unavailable or answer.value("screen") == "yes":
+        _SCREEN["ok"] = True
+        return True
+    return False
+
+
+def _fetched_reply(project: str, when: datetime, path: str, detail: str) -> str:
+    return (f"Project: {project}\nFetched: {when:%Y-%m-%d %H:%M:%S %Z}\nFile: {path}\n{detail}\n"
+            "Edits are written to new files beside it; push_to_fcp sends one back.")
+
+
+async def handle_fetch_open_project(args: dict):
+    folder = _fetch_folder(args)
+    if not await _may_take_the_screen():
+        return text_result("Not fetched: you said no in the dialog. Nothing was opened.")
+    try:
+        got = await asyncio.to_thread(fcp_fetch.fetch, folder, args.get("project") or None)
+    except fcp_fetch.FetchRefusedError as exc:
+        return text_result(f"Not fetched: {exc}")
+    tools.server_module()._validate_output_path(got.path, anchor_dir=str(folder))
+    return text_result(_fetched_reply(got.project, got.exported_at, got.path,
+                                      f"FCPXML {got.fcpxml_version}, exported by Final Cut Pro from its open timeline."))
+
+
+async def handle_fetch_project(args: dict):
+    folder = _fetch_folder(args)
+    now = datetime.now().astimezone()
+    try:
+        library = args.get("library") or live.resolve_library_target(None)
+    except RuntimeError:
+        return text_result("Not fetched: pass library=/path/to/Your.fcpbundle (Final Cut Pro is closed, or has "
+                           "more than one library open).")
+    srv = tools.server_module()
+    # A library open in Final Cut is the editor's own choice; one named in the call stays inside the allowed folders.
+    library = srv._validate_directory(os.path.expanduser(library),
+                                      allowed_roots=srv.LIST_ROOTS or None if args.get("library") else None)
+    try:
+        got, target = await asyncio.to_thread(fcp_library.export_project, library, folder,
+                                              args.get("project") or None, args.get("event") or None, now)
+    except fcp_library.LibraryReadError as exc:
+        return text_result(f"Not fetched: {exc}")
+    tools.server_module()._validate_output_path(str(target), anchor_dir=str(folder))
+    return text_result(_fetched_reply(
+        got.name, now, str(target),
+        f"From event {got.event} in {Path(library).name}, last changed {got.modified or 'unknown'}. "
+        "This is what Final Cut has saved; an edit from the last moments may not be in it yet."))
+
+
 ACTIONS = {
+    "fetch_open_project": handle_fetch_open_project,
+    "fetch_project": handle_fetch_project,
     "watch_start": handle_watch_start,
     "watch_status": handle_watch_status,
     "watch_stop": handle_watch_stop,
@@ -108,7 +189,7 @@ ACTIONS = {
 }
 
 DESCRIPTION = (
-    "Close the round-trip. Watch the Final Cut Pro export folder, detect the "
-    "XML the moment it lands, and diff it against the last one seen. Pair with "
-    "deliver.push_to_fcp for a full loop: push in, edit, Cmd-E, watch_pull."
+    "Get projects from Final Cut. fetch_open_project(project?): the open "
+    "timeline. fetch_project(library?, project?, event?): a saved one. "
+    "watch_*: diff manual exports."
 )

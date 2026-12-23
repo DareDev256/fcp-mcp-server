@@ -71,10 +71,19 @@ Claude: ✓ Generated RoughCut.fcpxml (8 clips, 0:54)
         → Open Final Cut Pro to keep editing
 ```
 
-**The asymmetry you must know:** Apple makes *import* scriptable but offers **no
-programmatic export** — to pull your current timeline back out for further AI
-work, you still run `File > Export XML` yourself. Live mode pushes; round-trips
-come back through the XML tools.
+**Getting your edit back out.** Two ways, and neither patches Final Cut:
+
+- `watch.fetch_open_project` exports the timeline you have open. Apple offers no
+  scripted export from the running app, so it presses `File > Export XML` for you
+  through macOS Accessibility: Final Cut comes forward (14 to 20 seconds on a busy Mac), the file is
+  saved under a new name, and the app you were in comes back. It refuses when Final Cut is
+  closed, a dialog is open, or what came out is not one project. macOS asks you once
+  to switch on Accessibility for the app your AI client runs in.
+- `watch.fetch_project` (Final Cut Pro 13.0 or later) reads a project out of a library
+  with Apple's own `fcptool`, with Final Cut open or closed and nothing on your screen. That
+  tool rewrites the library it opens, so it is given a copy of the library's databases
+  and never your library. It sees what Final Cut has saved. Camera and shot
+  metadata on the media entries is not included; the timeline is.
 
 Notes (all live-verified): pass a `library_location` ending in `.fcpbundle` for
 a true zero-click import (a new path is auto-created); omitting it makes FCP
@@ -136,7 +145,7 @@ runs on a managed Mac and survives an FCP update.
 ```
 fcp-mcp-server/           ~15.7k lines Python
 ├── server.py              MCP entry point — 15 grouped tools advertised by default
-│                          (TOOL_GROUPS), dispatching into 114 handlers
+│                          (TOOL_GROUPS), dispatching into 120 handlers
 │                          (TOOL_HANDLERS); 5 prompts, resource discovery.
 │                          FCP_MCP_LEGACY_TOOLS=1 re-advertises the flat tools.
 │                          Binds itself to tools/ via bind_server() — group modules

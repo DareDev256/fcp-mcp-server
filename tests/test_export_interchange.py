@@ -215,16 +215,16 @@ class TestOmissionsAreSaid:
         assert "1 speed change" in text
         assert "1 connected clip" in text
 
-    def test_spine_titles_and_lost_spine_audio_are_named(self, tmp_path):
+    def test_spine_titles_are_named_and_music_below_keeps_the_spine_audio(self, tmp_path):
         xml = PLAIN_CUT.replace(
             'start="30s" duration="5s"/>',
             'start="30s" duration="5s"><asset-clip ref="a2" name="BED" lane="-1" offset="30s" '
             'duration="5s"/></asset-clip><title name="T" offset="5s" duration="1s"/>',
         )
-        _, exporter = _xmeml(tmp_path, xml)
-        said = "\n".join(exporter.omitted)
-        assert "1 title" in said
-        assert "primary storyline audio" in said
+        root, exporter = _xmeml(tmp_path, xml)
+        assert "1 title" in "\n".join(exporter.omitted)
+        names = [n.text for n in root.findall(".//sequence/media/audio/track/clipitem/name")]
+        assert "BED" in names and len(names) == 1 + len(root.findall(".//sequence/media/video/track/clipitem"))
 
     @pytest.mark.parametrize("kind", ["xmeml", "edl"])
     def test_a_plain_cut_reports_nothing_dropped_that_it_lacks(self, tmp_path, kind):

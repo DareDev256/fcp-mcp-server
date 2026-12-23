@@ -1,6 +1,82 @@
 # Changelog
 
-## [Unreleased]
+## [0.47.0] - 2026-12-23
+
+Minor release: four new operations (120 in the same 15 groups). Safe to take mid-cut: no existing operation
+changes its output unless you name a saved profile.
+
+### Added
+- **Learn from your finished cut.** Give `organize.learn_from_edit` a rough cut and the version you finished by hand.
+  It says which pauses you cut or put back, how much air you kept on each side, what you took out, restored or
+  reordered, and what it could not read. With ten or more pause edits it can propose `noise_db`, `min_silence` and
+  `padding`, scored on pauses it did not use to choose them, or say that it has nothing better than what you use now.
+  It reads files on this machine only, and saves and applies nothing.
+- **Named silence profiles.** `save_edit_profile`, `list_edit_profiles` and `delete_edit_profile`. A profile is used
+  only when a call to `detect_media_silence` or `remove_media_silence` names it.
+- Measured on simulated editors, not on people's cuts: on pauses not used for fitting, overlap with the editor's own
+  cuts went from 77% to 85% for a tight editor and from 49% to 82% for an airy one. An editor who keeps very different
+  air before and after speech gains little (62% to 65%), because there is one `padding` for both sides.
+
+### Changed
+- Shorter tool descriptions for `gen`, `index`, `scenes` and `view`.
+
+## [0.46.0] - 2026-12-23
+
+Minor release: no new operations. Cuts made at 23.98, 29.97 and 59.94, and previews and exports of a clip whose
+sound was detached, come out different, because they were wrong. If you are mid-cut, take it before your next one.
+
+### Fixed
+- **Silence, transcript and filler-word cuts were early at 23.98, 29.97 and 59.94.** `remove_media_silence` (since
+  0.11.0), `edit_by_transcript` and `remove_filler_words` (since 0.13.0) placed every cut 0.1% too close to the start
+  of its clip: 0.6 s early ten minutes in. They now land on the nearest frame. If you cut a project at one of these
+  rates with them, cut it again from the original. Output at 24, 25, 30, 50 and 60 does not change.
+- **Flash-frame, gap and beat-snap reports** could count one frame too few (a 15-frame clip read as 14 at 29.97).
+  They count exactly now.
+- **Sound detached in Final Cut is found.** `Clip > Detach Audio` in Final Cut Pro 13.0.1 writes a `<clip>` with the
+  media inside it, and every tool read that clip as having no file: `preview_render` showed it black and silent (and
+  said its media was missing), and the counts, exports and stem plan left it out. Picture and sound are now read from
+  inside the clip. 0.44.0 fixed only files that use `srcEnable`, which 13.0.1 does not write for detached sound. A clip
+  that holds two files, or one slipped or retimed inside it, is still named as missing.
+- **`export_fcp7_xml`, `export_resolve_xml` and the rough-cut generators accept a `.fcpxmld` bundle.** They stopped with
+  `IsADirectoryError`. The result is one file (`_fcp7.xml` and `_resolve.fcpxml` by default).
+- **`export_role_stems` leaves out clips that play only their picture**, and `list_roles` counts sound-only connected
+  clips under the audio roles.
+
+## [0.45.0] - 2026-12-23
+
+Minor release: two new operations (116 in the same 15 groups). Safe to take mid-cut: no existing operation
+changes its output.
+
+### Added
+- **Fetch the project open in Final Cut Pro.** `watch.fetch_open_project` presses `File > Export XML` for you
+  through macOS Accessibility, saves under a new name, checks that the file holds one project, and puts the app
+  you were in back in front. It changes nothing in the project and never replaces a file. It refuses when Final
+  Cut is closed, a dialog is open, nothing is in the timeline, or the open project is not the one you named. It
+  needs macOS's Accessibility and Automation permissions, each asked for once. Tried in Final Cut Pro 13.0.1 on a small test library:
+  `docs/fetch-validation.md` has each case and its time. The idea was studied in Edit Twin by Alyssa's World (MIT);
+  this is a separate implementation.
+- **Read a project out of a library without touching the screen.** `watch.fetch_project` (Final Cut Pro 13.0 or
+  later) copies the library's databases, never its media, and lets Apple's own `fcptool` export the project from
+  the copy. The library itself is only read.
+
+## [0.44.0] - 2026-12-23
+
+Minor release: no new operations. Previews, counts and exports of a cut with detached or muted sound come out
+different, because they were wrong. If you are mid-cut, take it before your next export. The new exports are
+checked against the files themselves; they have not been imported into Premiere or Resolve yet.
+
+### Fixed
+- **Sound the editor detached or switched off stays that way.** Final Cut marks a clip that plays only its
+  picture or only its sound (`srcEnable`), and most readers ignored it. `preview_render` played detached sound
+  twice (+6 dB, measured) and played cutaways connected as video only. `analyze_timeline` now counts only clips
+  that are heard, `validate_timeline` and `detect_duplicates` no longer call a clip and its own detached sound
+  the same frames used twice, and `detect_media_silence` skips clips that play only their picture.
+- **FCP7 XML keeps the storyline's sound when sound sits on a lane below it.** It was left out, and the reply said
+  so. The storyline now has the first audio track, the lanes below follow, and sound-only clips connected above
+  come last. A voiceover or music file connected above the storyline is written as sound, not as a video clip.
+  Stills, and files that declare no sound, get no audio clip, and the reply names those files. A picture-only
+  clip below the storyline is not written, and is named.
+- **`export_edl` lists sound-only clips in the reply** instead of writing them as picture events.
 
 ## [0.43.0] - 2026-12-22
 

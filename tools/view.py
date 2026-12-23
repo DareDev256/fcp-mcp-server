@@ -291,10 +291,8 @@ ACTIONS = {
 
 DESCRIPTION = (
     "See the cut inline. view_timeline(filepath, thumbnails=true, words=true) "
-    "returns the timeline — lanes, clips, markers, gaps, cached transcript "
-    "words and filmstrip thumbnails — as an exact rational-time JSON payload "
-    "that hosts with MCP Apps render as an interactive timeline (clip "
-    "details, range selection, inspect / find-similar / marker / delete "
-    "buttons that call the other tools). view_clip(filepath, clip_name) is "
-    "the inspect button. Read-only; edits go through edit and mark."
+    "returns the lanes, clips, markers, gaps, cached transcript words and "
+    "thumbnails, which hosts with MCP Apps draw as an interactive timeline. "
+    "view_clip(filepath, clip_name) is its inspect button. Read-only; edits go "
+    "through edit and mark."
 )

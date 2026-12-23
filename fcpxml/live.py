@@ -44,10 +44,10 @@ Live-verified findings that shape the contract:
   library inspection (suite ``com.apple.FinalCut.library.inspection``);
   we use it to enumerate open libraries → events → projects.
 
-The asymmetry is structural: import is scriptable, but Apple offers NO
-programmatic export — reading back the user's current timeline still
-requires a manual File > Export XML.  Live mode therefore *pushes*;
-round-trips come back through the XML tools.
+The asymmetry is structural: import is scriptable, but the running app has
+no scripted export.  This module therefore only *pushes*; the way back is
+``fcp_fetch`` (presses File > Export XML) and ``fcp_library`` (Apple's
+``fcptool`` on a copy of the library's databases).
 
 macOS notes: ``osascript`` targeting Final Cut Pro requires the host
 process to hold an Apple Events automation grant (System Settings →

@@ -25,7 +25,7 @@ from tools import _common
 
 async def handle_export_resolve_xml(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
-    filepath, output_path = srv._resolve_io_paths(arguments, "_resolve")
+    filepath, output_path = srv._resolve_io_paths(arguments, "_resolve", flat=".fcpxml")
     exporter = DaVinciExporter(filepath)
     exporter.export_simplified_fcpxml(
         output_path,
@@ -43,7 +43,7 @@ async def handle_export_resolve_xml(arguments: dict) -> Sequence[TextContent]:
 
 async def handle_export_fcp7_xml(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
-    filepath, output_path = srv._resolve_io_paths(arguments, "_fcp7")
+    filepath, output_path = srv._resolve_io_paths(arguments, "_fcp7", flat=".xml")
     exporter = DaVinciExporter(filepath)
     exporter.export_xmeml(output_path)
     return srv._text_result((

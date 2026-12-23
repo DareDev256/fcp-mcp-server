@@ -65,13 +65,13 @@ from fcpxml.models import (
     Timecode,
 )
 from fcpxml.parser import FCPXMLParser
-from fcpxml.rational import fcp_frame_rate_name
+from fcpxml.rational import fcp_frame_rate_name, rational_fps
 from fcpxml.rough_cut import RoughCutGenerator
 from fcpxml.transcribe import transcribe  # noqa: F401  (patched by tests; see above)
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
 
-__version__ = "0.43.0"
+__version__ = "0.47.0"
 
 server = Server("fcp-mcp-server", version=__version__)
 # Set after construction: the keyword arrived partway through 1.x, and both
@@ -656,6 +656,7 @@ class _NoTimelineError(Exception):
 def _resolve_io_paths(
     arguments: dict,
     suffix: str = "_modified",
+    flat: str = "",
 ) -> tuple[str, str]:
     """Validate input filepath and resolve the output path.
 
@@ -669,6 +670,8 @@ def _resolve_io_paths(
             contain ``output_path``).
         suffix: Default output filename suffix when ``output_path`` is
             not provided (e.g. ``"_modified"``, ``"_beats"``).
+        flat: For a handler that writes one file, never a bundle: the
+            extension its default output takes when the input is a bundle.
 
     Returns:
         ``(filepath, output_path)`` tuple with both paths validated.
@@ -683,6 +686,10 @@ def _resolve_io_paths(
         arguments.get("output_path") or generate_output_path(filepath, suffix),
         anchor_dir=anchor,
     )
+    if flat and output_path.lower().endswith(".fcpxmld"):
+        if arguments.get("output_path"):
+            raise ValueError(f"This writes one file, not a bundle: end output_path in {flat}, not .fcpxmld")
+        output_path = str(Path(output_path).with_suffix(flat))
     return filepath, output_path
 
 
@@ -724,7 +731,7 @@ def _setup_generator(
     Returns:
         ``(filepath, output_path, generator)`` tuple.
     """
-    filepath, output_path = _resolve_io_paths(arguments, suffix)
+    filepath, output_path = _resolve_io_paths(arguments, suffix, flat=".fcpxml")
     generator = RoughCutGenerator(filepath)
     return filepath, output_path, generator
 
@@ -1833,6 +1840,7 @@ def _legacy_tool_list() -> list[Tool]:
                     "noise_db": {"type": "number", "default": -30.0, "description": "Silence threshold in dBFS, -120 to 0 (default -30)"},
                     "min_silence": {"type": "number", "default": 0.5, "description": "Minimum silence duration in seconds to report (default 0.5)"},
                     "clip_name": {"type": "string", "description": "Only analyze the clip with this name"},
+                    "profile": {"type": "string", "description": "Use the settings saved under this name (organize save_edit_profile). A value given in the call wins"},
                 },
                 "required": ["filepath"]
             }
@@ -1860,6 +1868,7 @@ def _legacy_tool_list() -> list[Tool]:
                     "min_silence": {"type": "number", "default": 0.5, "description": "Minimum silence duration in seconds to cut (default 0.5)"},
                     "padding": {"type": "number", "default": 0.05, "description": "Seconds of silence to keep on each side of a cut so edits breathe (default 0.05, max 5)"},
                     "clip_name": {"type": "string", "description": "Only cut silence in the clip with this name"},
+                    "profile": {"type": "string", "description": "Use the settings saved under this name (organize save_edit_profile). A value given in the call wins"},
                     "output_path": {"type": "string", "description": "Output path (default: adds _silence_removed suffix)"},
                 },
                 "required": ["filepath"]
@@ -2146,6 +2155,12 @@ async def list_tools() -> list[Tool]:
 # ============================================================================
 
 
+def _whole_frames(seconds: Fraction, fps: float) -> int:
+    """Whole frames in an exact duration. ``int(seconds * fps)`` on floats read
+    a 15-frame clip as 14 at 29.97, and a 29-frame one as 28 at 25."""
+    return int(seconds * rational_fps(fps))
+
+
 def _detect_flash_frames(
     tl: Any, *, critical_threshold: int = 2, warning_threshold: int = 6,
 ) -> list:
@@ -2167,8 +2182,9 @@ def _detect_flash_frames(
     origin = tl.origin_seconds
     flash_frames: list[FlashFrame] = []
 
-    def consider(name: str, duration_seconds: float, start: Timecode) -> None:
-        duration_frames = int(duration_seconds * fps)
+    def consider(name: str, duration: Timecode, start: Timecode) -> None:
+        duration_seconds = duration.seconds
+        duration_frames = _whole_frames(duration._exact_seconds, fps)
         if duration_frames >= warning_threshold:
             return
         severity = (
@@ -2199,7 +2215,7 @@ def _detect_flash_frames(
     # a disabled clip (enabled="0") is in no picture, so it cannot flash
     for clip in tl.clips:
         if getattr(clip, 'enabled', True):
-            consider(clip.name, clip.duration_seconds, relative(clip.start))
+            consider(clip.name, clip.duration, relative(clip.start))
     for connected in getattr(tl, 'connected_clips', []) or []:
         if not getattr(connected, 'enabled', True):
             continue
@@ -2214,7 +2230,7 @@ def _detect_flash_frames(
             position = resolved
         else:
             position = relative(connected.offset or Timecode(frames=0, frame_rate=fps))
-        consider(connected.name, connected.duration_seconds, position)
+        consider(connected.name, connected.duration, position)
 
     return flash_frames
 
@@ -2226,22 +2242,27 @@ def _detect_gaps(tl: Any, *, min_gap_frames: int = 1) -> list:
     and ``handle_validate_timeline``.
     """
     fps = tl.frame_rate
-    min_gap_seconds = min_gap_frames / fps
     gaps: list[GapInfo] = []
     sorted_clips = sorted(tl.clips, key=lambda c: c.start.seconds)
     for i in range(len(sorted_clips) - 1):
-        current_end = sorted_clips[i].end.seconds
-        next_start = sorted_clips[i + 1].start.seconds
-        gap_duration = next_start - current_end
-        if gap_duration >= min_gap_seconds:
+        current_end = sorted_clips[i].end._exact_seconds
+        gap_duration = sorted_clips[i + 1].start._exact_seconds - current_end
+        gap_frames = _whole_frames(gap_duration, fps)
+        if gap_duration > 0 and gap_frames >= min_gap_frames:
             gaps.append(GapInfo(
-                start=Timecode(frames=int(current_end * fps), frame_rate=fps),
-                duration_frames=int(gap_duration * fps),
-                duration_seconds=gap_duration,
+                start=Timecode(frames=_whole_frames(current_end, fps), frame_rate=fps),
+                duration_frames=gap_frames,
+                duration_seconds=float(gap_duration),
                 previous_clip=sorted_clips[i].name,
                 next_clip=sorted_clips[i + 1].name,
             ))
     return gaps
+
+
+def _sound_only(clip: Any) -> bool:
+    """The clip plays its media's sound and not its picture (srcEnable="audio")."""
+    media = getattr(clip, "media", None)
+    return media is not None and media.src_enable == "audio"
 
 
 def _detect_duplicate_groups(tl: Any, *, mode: str = "same_source", include_connected: bool = False) -> list:
@@ -2253,8 +2274,9 @@ def _detect_duplicate_groups(tl: Any, *, mode: str = "same_source", include_conn
     cutaway from the same take shows the same frames twice).
     """
     source_groups: dict[str, list[dict]] = {}
-    # a disabled clip shows no frames, so it duplicates none
-    for clip in (c for c in tl.clips if getattr(c, 'enabled', True)):
+    # a disabled clip shows no frames, so it duplicates none; nor does a clip
+    # that plays only its sound (a detached one beside its own picture)
+    for clip in (c for c in tl.clips if getattr(c, 'enabled', True) and not _sound_only(c)):
         source_key = clip.media_path or clip.name
         if source_key not in source_groups:
             source_groups[source_key] = []
@@ -2267,7 +2289,7 @@ def _detect_duplicate_groups(tl: Any, *, mode: str = "same_source", include_conn
             'timecode': format_timecode(clip.start),
         })
     for clip in (getattr(tl, 'connected_clips', []) or []) if include_connected else []:
-        if not clip.media_path or not getattr(clip, 'enabled', True):
+        if not clip.media_path or not getattr(clip, 'enabled', True) or _sound_only(clip):
             continue
         at = clip.timeline_start or clip.offset
         source_groups.setdefault(clip.media_path, []).append({
@@ -2585,7 +2607,8 @@ async def handle_list_keywords(arguments: dict) -> Sequence[TextContent]:
 async def handle_export_edl(arguments: dict) -> Sequence[TextContent]:
     project, tl = _require_timeline(arguments["filepath"])
     edl = f"TITLE: {tl.name}\nFCM: NON-DROP FRAME\n\n"
-    for i, c in enumerate(sorted(tl.media_clips(), key=lambda c: c.start.seconds), 1):
+    events = [c for c in tl.media_clips() if not _sound_only(c)]
+    for i, c in enumerate(sorted(events, key=lambda c: c.start.seconds), 1):
         source_in = c.source_start or Timecode(frames=0, frame_rate=c.duration.frame_rate)
         # Added in frames on the source's clock, so the source range is as long as the record range.
         source_out = Timecode(
@@ -3770,7 +3793,7 @@ async def handle_snap_to_beats(arguments: dict) -> Sequence[TextContent]:
 
         if best_marker is not None and best_distance > 0.001:
             shift = best_marker - cut_seconds
-            shift_frames = int(shift * fps)
+            shift_frames = round(shift * rational_fps(fps))
 
             prev_clip = clips_list[i - 1]
             prev_dur = modifier._parse_time(prev_clip.get('duration', '0s'))
@@ -4101,7 +4124,9 @@ async def handle_list_roles(arguments: dict) -> Sequence[TextContent]:
     for cc in tl.connected_clips:
         if cc.role:
             # Determine type from clip_type
-            if cc.clip_type in ('audio', 'audio-clip'):
+            # The sound a <clip> plays gives it its role (see played_by).
+            half = cc.media.src_enable if cc.media else ''
+            if cc.clip_type in ('audio', 'audio-clip') or half == 'audio' or (cc.clip_type == 'clip' and half == 'all'):
                 audio_roles[cc.role] = audio_roles.get(cc.role, 0) + 1
             else:
                 video_roles[cc.role] = video_roles.get(cc.role, 0) + 1
@@ -4172,12 +4197,19 @@ async def handle_filter_by_role(arguments: dict) -> Sequence[TextContent]:
 async def handle_export_role_stems(arguments: dict) -> Sequence[TextContent]:
     project, tl = _require_timeline(arguments["filepath"])
 
+    def silent(clip) -> bool:
+        return bool(clip.media) and clip.media.src_enable == 'video'
+
     stems: dict[str, list] = {}
     for clip in tl.clips:
+        if silent(clip):
+            continue
         role = clip.audio_role or "unassigned"
         stems.setdefault(role, []).append(clip)
 
     for cc in tl.connected_clips:
+        if silent(cc):
+            continue
         role = cc.role or "unassigned"
         stems.setdefault(role, []).append(cc)
 
@@ -4381,8 +4413,8 @@ async def handle_push_to_fcp(arguments: dict) -> Sequence[TextContent]:
             + result.get("verification_note", "verification was skipped")
         )
     lines.append(
-        "Note: Apple offers no programmatic export — to round-trip edits "
-        "back, use File > Export XML in FCP."
+        "To read the project back after editing in Final Cut, use "
+        "watch.fetch_open_project."
     )
     return _text_result("\n".join(lines))
 
@@ -4419,6 +4451,9 @@ async def handle_list_fcp_libraries(arguments: dict) -> Sequence[TextContent]:
 # library churn in Final Cut Pro, and that is the operator's call to make
 # rather than a default to inflict on them.
 _AUTOPUSH_OFF = {"", "0", "false", "no", "off"}
+
+
+_NOT_AUTOPUSHED = {"push_to_fcp", "fetch_open_project", "fetch_project"}
 
 
 def _autopush_enabled() -> bool:
@@ -5067,8 +5102,8 @@ async def _journaled(tool: str, action: str, arguments: dict, handler) -> Sequen
         result = _with_text(result, _with_hashes(result[0].text, hashes))
     # Autopush lives HERE, on the same seam, so every write handler gets it
     # without knowing: whatever this request wrote as FCPXML is pushed.
-    # push_to_fcp is the push; it is not pushed again.
-    if action != "push_to_fcp" and _autopush_enabled():
+    # push_to_fcp is the push, and a fetch came FROM Final Cut: neither goes back.
+    if action not in _NOT_AUTOPUSHED and _autopush_enabled():
         pushed = "".join(
             _maybe_autopush(p) for p in written if p.endswith((".fcpxml", ".fcpxmld"))
         )
@@ -5134,6 +5169,7 @@ TASK_ACTIONS = frozenset({
     "detect_scenes", "scenes_split", "detect_media_silence", "remove_media_silence",
     "detect_beats", "preview_render", "preview_check", "export_role_stems",
     "gen_fill_gap", "gen_broll", "gen_extend_clip", "look", "find_footage",
+    "learn_from_edit",
 })
 
 

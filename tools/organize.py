@@ -20,6 +20,7 @@ from fcpxml import index as _index
 from fcpxml.media_intel import media_src_to_path
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
+from tools import learn as _learn
 from tools import media as _media
 from tools._common import parse_project, text_result
 
@@ -309,6 +310,7 @@ ACTIONS = {
     "undo": handle_undo,
     "approve": handle_approve,
     "receipt": handle_receipt,
+    **_learn.ACTIONS,
 }
 
 DESCRIPTION = (
@@ -321,4 +323,4 @@ DESCRIPTION = (
     "last n writes into the journal's undone/ folder — it never deletes and refuses "
     "when a file changed since it was written. approve marks an approved cut; "
     "receipt (request, write): one page on the last run."
-)
+) + _learn.DESCRIPTION

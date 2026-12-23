@@ -122,9 +122,7 @@ ACTIONS = {
 }
 
 DESCRIPTION = (
-    "The analysis cache under ~/.fcp-mcp/index.db. index_status shows what is "
-    "cached and how old it is; index_build warms it for every source in a "
-    "timeline (args: filepath, with_transcript); index_clear drops it. Every "
-    "other tool works with the index off (FCP_MCP_INDEX=off) — this only "
-    "makes the second question fast."
+    "The analysis cache. index_status shows what is cached and how old it is; "
+    "index_build warms it for every source in a timeline (args: filepath, "
+    "with_transcript); index_clear drops it. Every tool works without it."
 )

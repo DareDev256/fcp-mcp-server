@@ -9,7 +9,7 @@ Done means: a new `.fcpxml` assembly exists, you have looked at it (view_timelin
 
 Every call is `<tool>` with `{"action": "...", "args": {...}}`. Every write answers with a `sha256` footer; pass it back as `expected_sha256` on the next call so you never edit a file the user changed in Final Cut.
 
-1. Get a project file. Footage must be in an FCPXML (File > Export XML in Final Cut on the imported event) or authored from an edl.json:
+1. Get a project file. Footage must be in an FCPXML (File > Export XML in Final Cut on the imported event; for an existing project, `watch` `fetch_open_project`) or authored from an edl.json:
    `generate` `{"action": "import_edl_json", "args": {"filepath": "~/Movies/shoot/edl.json", "fps": 24, "name": "Shoot"}}`
    For one extra media file on an existing project use `edit` `insert_clip` with `src`.
 2. Warm the cache: `index` `{"action": "index_build", "args": {"filepath": "~/Movies/shoot/events.fcpxml", "with_transcript": false}}`. It is a cache; skipping it only makes later calls slower. It runs as a background task on clients that support tasks.

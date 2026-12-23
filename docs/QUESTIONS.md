@@ -6,9 +6,9 @@ Answers for fcp-mcp-server, checked 2026-12-03.
 
 Apple ships no Claude connection or MCP server for Final Cut Pro; the
 [release notes](https://support.apple.com/en-us/102825) through 13.0 list none.
-This project works on Final Cut Pro's XML: you use `File > Export XML…`, ask for
-the job, and import the new file. `push_to_fcp` can send a file back into a
-running Final Cut Pro. It cannot read your open timeline by itself.
+This project works on Final Cut Pro's XML. Ask it to fetch your open project
+(`fetch_open_project` presses `File > Export XML…` for you, or do that by hand), ask for
+the job, and `push_to_fcp` sends the new file back into the running Final Cut Pro.
 
 ## Does it work with Final Cut Pro 13.0?
 
@@ -27,6 +27,11 @@ From 0.37.2 a new speed keeps the frame sampling a retimed clip already had.
 new `vsa-motion-blur` mode is written to the file, but in one test at 150% Final
 Cut exported the clip as `nearest-neighbor`, so check Video Quality after you
 import. Camera footage has **not** been checked yet.
+
+On 2026-12-23, in 13.0.1, captions from `transcript_to_captions` and both kinds of retake cut
+opened in Final Cut on a generated clip, and the J-cut came back out unchanged. The new
+`Trim > Detect Edits` leaves ordinary cuts in the XML, so every tool here reads them as it
+reads any cut. [The run](fetch-validation.md).
 
 ## Does it work on my multicam project?
 

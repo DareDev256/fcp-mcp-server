@@ -35,6 +35,12 @@ def _isolated_journal(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_profiles(tmp_path, monkeypatch):
+    """Saved silence settings live under ``~/.fcp-mcp/``; tests keep their own."""
+    monkeypatch.setenv("FCP_MCP_PROFILES", str(tmp_path / "profiles"))
+
+
+@pytest.fixture(autouse=True)
 def _never_paint_the_operators_screen(monkeypatch, tmp_path):
     """The preview tools paint their pictures into a cmux pane beside the
     terminal when ~/.claude/hooks/cmux-image-preview.mjs exists. A test run
@@ -42,6 +48,15 @@ def _never_paint_the_operators_screen(monkeypatch, tmp_path):
     from tools import preview
 
     monkeypatch.setattr(preview, "CMUX_PREVIEW", tmp_path / "no-cmux-preview.mjs")
+
+
+@pytest.fixture(autouse=True)
+def _never_press_final_cuts_menus(monkeypatch):
+    """fetch_open_project drives the Final Cut Pro that is open on this Mac.
+    To every test it is closed; the fetch tests pass their own stand-in."""
+    from fcpxml import fcp_fetch
+
+    monkeypatch.setattr(fcp_fetch.Desktop, "running", lambda self: False)
 
 
 @pytest.fixture(autouse=True)

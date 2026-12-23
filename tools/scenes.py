@@ -239,6 +239,5 @@ DESCRIPTION = (
     "reports cuts in timeline time (args: filepath, clip_name?, backend "
     "auto|content|adaptive|ffmpeg, threshold?, min_scene_len=0.5); "
     "scenes_to_markers writes a marker at each cut; scenes_split cuts the "
-    "clips there. PySceneDetect via the scenes extra, ffmpeg without it — "
-    "the result names which one answered."
+    "clips there."
 )

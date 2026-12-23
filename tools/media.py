@@ -24,6 +24,7 @@ from typing import Sequence
 
 from mcp.types import TextContent
 
+from fcpxml import edit_profiles as _profiles
 from fcpxml import index as _index
 from fcpxml import progress as _progress
 from fcpxml import transcript_pack as _tpack
@@ -34,6 +35,7 @@ from fcpxml.media_intel import (
     media_src_to_path,
 )
 from fcpxml.models import TimeValue
+from fcpxml.rational import rational_fps, tick_timebase
 from fcpxml.transcribe import (
     BACKENDS,
     DEFAULT_FILLERS,
@@ -97,14 +99,10 @@ def _beats_cached(media_path: str):
 
 async def handle_detect_media_silence(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
-    noise_db = float(arguments.get("noise_db", -30.0))
-    min_silence = float(arguments.get("min_silence", 0.5))
-    # Same bounds srv.detect_silence() enforces — validated here so a bad request
-    # fails before any media file is opened.
-    if not (-120.0 <= noise_db <= 0.0):
-        raise ValueError(f"noise_db must be between -120 and 0 dB, got {noise_db}")
-    if not (0 < min_silence <= 3600):
-        raise ValueError(f"min_silence must be between 0 and 3600 seconds, got {min_silence}")
+    # Same bounds srv.detect_silence() enforces — checked here so a bad request
+    # fails before any media file is opened. A profile is read only when named.
+    settings, profile_line = _profiles.settings_for(arguments, ("noise_db", "min_silence"))
+    noise_db, min_silence = settings["noise_db"], settings["min_silence"]
 
     _, tl = srv._require_timeline(arguments["filepath"])
     clip_filter = arguments.get("clip_name")
@@ -118,6 +116,10 @@ async def handle_detect_media_silence(arguments: dict) -> Sequence[TextContent]:
     for clip in clips:
         await prog.step(f"silence: {clip.name}")
         if clip_filter and clip.name != clip_filter:
+            continue
+        if clip.media is not None and clip.media.src_enable == "video":
+            # Silent in the cut: its file's silence is not the timeline's.
+            skipped.append((clip.name, "plays its picture only"))
             continue
         media_path = media_src_to_path(clip.media_path or "")
         if not media_path or not Path(media_path).is_file():
@@ -145,7 +147,7 @@ async def handle_detect_media_silence(arguments: dict) -> Sequence[TextContent]:
 
 ## Summary
 - **Threshold**: {noise_db} dB for >= {min_silence}s
-- **Media Files Probed**: {len(probe_cache)}
+{profile_line}- **Media Files Probed**: {len(probe_cache)}
 - **Silence Spans Found**: {len(findings)} ({srv.format_duration(total_silence)} total)
 """
     if findings:
@@ -166,26 +168,28 @@ async def handle_detect_media_silence(arguments: dict) -> Sequence[TextContent]:
     return srv._text_result(result)
 
 
+def _frame_time(seconds: float, fps: float) -> TimeValue:
+    """The time of the frame nearest *seconds*, exact at *fps*.
+
+    Every cut found by listening (silence, words) goes through here. The
+    detector's float only picks WHICH frame; the frame's time is that count
+    times the rate's own frame length (1001/30000s at 29.97). Until this was
+    one function, each caller multiplied by ``round(2400 / fps)`` ticks: 80 at
+    29.97, where a frame is 80.08, so a cut ten minutes in landed 0.6s early.
+    Integer rates keep 2400 ticks a second, so their output does not move.
+    """
+    ticks_per_second, ticks_per_frame = tick_timebase(fps)
+    return TimeValue(round(seconds * rational_fps(fps)) * ticks_per_frame, ticks_per_second)
+
+
 async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
-    noise_db = float(arguments.get("noise_db", -30.0))
-    min_silence = float(arguments.get("min_silence", 0.5))
-    padding = float(arguments.get("padding", 0.05))
-    if not (-120.0 <= noise_db <= 0.0):
-        raise ValueError(f"noise_db must be between -120 and 0 dB, got {noise_db}")
-    if not (0 < min_silence <= 3600):
-        raise ValueError(f"min_silence must be between 0 and 3600 seconds, got {min_silence}")
-    if not (0 <= padding <= 5):
-        raise ValueError(f"padding must be between 0 and 5 seconds, got {padding}")
+    settings, profile_line = _profiles.settings_for(arguments, ("noise_db", "min_silence", "padding"))
+    noise_db, min_silence, padding = settings["noise_db"], settings["min_silence"], settings["padding"]
 
     filepath, output_path, modifier = srv._setup_modifier(arguments, "_silence_removed")
     clip_filter = arguments.get("clip_name")
     fps = modifier._detect_fps()
-
-    def to_frame_timevalue(seconds: float) -> TimeValue:
-        # Snap cut boundaries to the frame grid in the 2400-tick timebase so
-        # output stays frame-aligned and DTD-friendly.
-        return TimeValue(int(round(seconds * fps) * round(2400 / fps)), 2400)
 
     max_media_probes = 100
     cuts_made: list[tuple[str, int, float]] = []
@@ -223,7 +227,7 @@ async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
             cut_start = max(sil_start, clip_source_start) - clip_source_start + padding
             cut_end = min(sil_end, clip_source_start + clip_duration) - clip_source_start - padding
             if cut_end > cut_start:
-                cut_ranges.append((to_frame_timevalue(cut_start), to_frame_timevalue(cut_end)))
+                cut_ranges.append((_frame_time(cut_start, fps), _frame_time(cut_end, fps)))
         if not cut_ranges:
             continue
         removed = modifier.cut_clip_ranges(el, cut_ranges)
@@ -232,6 +236,8 @@ async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
 
     if not cuts_made:
         text = "# Media Silence Removal\n\nNo silence found to remove — file unchanged (nothing saved)."
+        if profile_line:
+            text += "\n\n" + profile_line.rstrip()
         if skipped:
             text += "\n\n## Skipped Clips\n" + srv._markdown_table(
                 ["Clip", "Reason"], [[name, reason] for name, reason in skipped]
@@ -244,7 +250,7 @@ async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
 
 ## Summary
 - **Threshold**: {noise_db} dB for >= {min_silence}s, padding {padding}s
-- **Clips Cut**: {len(cuts_made)}
+{profile_line}- **Clips Cut**: {len(cuts_made)}
 - **Total Removed**: {srv.format_duration(total_removed)}
 
 ## Cuts
@@ -416,11 +422,6 @@ def _cut_transcript_spans(modifier, clip_filter, model, language, padding, spans
     (keep_only), snapped to the frame grid, and cut with ripple.
     """
     fps = modifier._detect_fps()
-    tick = round(2400 / fps)
-
-    def to_frame(seconds: float) -> TimeValue:
-        return TimeValue(int(round(seconds * fps) * tick), 2400)
-
     cache: dict[str, tuple] = {}
     cuts_made: list[tuple[str, int, float]] = []
     skipped: list[tuple[str, str]] = []
@@ -469,7 +470,7 @@ def _cut_transcript_spans(modifier, clip_filter, model, language, padding, spans
         else:
             cut_source = clamped
         cut_ranges = [
-            (to_frame(s - clip_source_start), to_frame(e - clip_source_start))
+            (_frame_time(s - clip_source_start, fps), _frame_time(e - clip_source_start, fps))
             for s, e in cut_source
         ]
         cut_ranges = [(a, b) for a, b in cut_ranges if b > a]
