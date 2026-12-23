@@ -68,8 +68,8 @@ def _heard(item) -> bool:
 
 
 def _file_is_silent(clip) -> bool:
-    """A clip playing everything in a file that declares no sound (a screen recording)."""
-    return _heard(clip) and bool(clip.media) and clip.media.src_enable == 'all' and not clip.media.has_audio
+    """A clip that would be heard, from a file that declares no sound (a screen recording)."""
+    return _heard(clip) and bool(clip.media) and clip.media.silent_file
 
 
 def _named(elements: list) -> str:
@@ -141,14 +141,14 @@ def omitted_from(root: ET.Element, timeline: Timeline, target: str) -> List[str]
                 f"{plural(len(connected), 'connected clip')}: lanes are flattened onto the one V "
                 f"track, so record times overlap."
             )
-        if off := [c for c in timeline.media_clips() if not c.enabled]:
+        if off := [c for c in timeline.media_clips() if not c.enabled and _shown(c)]:
             lines.append(f"{plural(len(off), 'disabled clip')}: written as ordinary events.")
     else:
         if upper := [c for c in timeline.connected_clips
                      if c.lane > 0 and c.media_path and _shown(c) and (c.media is None or c.media.has_audio)]:
             lines.append(f"Audio of {plural(len(upper), 'connected clip')} on upper lanes.")
-        if silent := [c for c in timeline.clips if c.media_path and _file_is_silent(c)]:
-            lines.append(f"Audio of {plural(len(silent), 'storyline clip')} whose file declares no sound: "
+        if silent := [c for c in timeline.media_clips() if getattr(c, 'lane', 0) <= 0 and _file_is_silent(c)]:
+            lines.append(f"Audio of {plural(len(silent), 'clip')} whose file declares no sound: "
                          f"{_first_names([c.name for c in silent])}.")
         if under := [c for c in timeline.connected_clips if c.lane < 0 and not _heard(c)]:
             lines.append(f"{plural(len(under), 'picture-only clip')} below the storyline: "
@@ -390,14 +390,15 @@ class DaVinciExporter:
         # reads it). Its raw ``offset`` is on the parent's clock, and was
         # used here until 0.33.
         for cc in tl.connected_clips:
-            if not cc.lane or (cc.lane < 0 and not _heard(cc)):
+            sounds = _heard(cc) and not _file_is_silent(cc)
+            if not cc.lane or (not sounds and (cc.lane < 0 or not _shown(cc))):
                 continue
             source_in = self._file_in(cc, tl.frame_rate)
             if cc.lane < 0:
                 place(audio_tracks, -cc.lane, cc, _seconds_at(cc))
             elif _shown(cc):
                 place(video_tracks, cc.lane, cc, _seconds_at(cc))
-            elif _heard(cc):
+            else:
                 place(audio_tracks, _SOUND_ABOVE + cc.lane, cc, _seconds_at(cc))
 
         return video_tracks, audio_tracks

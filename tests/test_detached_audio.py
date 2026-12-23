@@ -167,7 +167,31 @@ async def test_exports_put_each_half_on_its_own_track(cut):
     media = ET.parse(out).find(".//sequence/media")
     assert [n.text for n in media.findall("video/track/clipitem/name")] == ["Talk", "Screen"]
     assert [n.text for n in media.findall("audio/track/clipitem/name")] == ["Talk"]
-    assert "1 storyline clip whose file declares no sound: Screen" in reply
+    assert "Audio of 1 clip whose file declares no sound: Screen" in reply
+
+    # A voiceover file has no picture: above the storyline it is sound, not a video clip.
+    # A silent file below it is named, and a file that declares neither half keeps its sound.
+    path = cut(WHOLE.replace("/>", ">") + '<asset-clip ref="vo" lane="1" offset="1s" name="Voice" start="0s" '
+               'duration="1s"/><asset-clip ref="mute" lane="-1" offset="1s" name="Screen" start="0s" duration="1s"/>'
+               '</asset-clip><asset-clip ref="bare" offset="4s" name="Bare" start="0s" duration="2s"/>', "voice")
+    path.write_text(path.read_text().replace("</resources>", '<asset id="vo" name="Voice" start="0s" '
+                    'duration="8s" hasAudio="1"><media-rep kind="original-media" src="file:///vo.wav"/></asset>'
+                    '<asset id="mute" name="Screen" start="0s" duration="8s" hasVideo="1" format="r1"><media-rep '
+                    'kind="original-media" src="file:///screen.mov"/></asset>'
+                    '<asset id="bare" name="Bare" start="0s" duration="8s" format="r1"><media-rep '
+                    'kind="original-media" src="file:///bare.mov"/></asset></resources>'), encoding="utf-8")
+    out = path.with_name("voice.xml")
+    reply = await _call("deliver", "export_fcp7_xml", path, output_path=str(out), confirm_unreviewed=True)
+    media = ET.parse(out).find(".//sequence/media")
+    assert [n.text for n in media.findall("video/track/clipitem/name")] == ["Talk", "Bare"]
+    assert [n.text for n in media.findall("audio/track/clipitem/name")] == ["Talk", "Bare", "Voice"]
+    assert "Audio of 1 clip whose file declares no sound: Screen" in reply and "upper lanes" not in reply
+    edl = await _call("deliver", "export_edl", path, confirm_unreviewed=True)
+    assert "FROM CLIP NAME: Voice" not in edl and "1 sound-only clip: Voice" in edl
+    # Switched off as well, it is still not an event, so the reply does not call it one.
+    path.write_text(path.read_text().replace('name="Voice" start="0s" duration="1s"',
+                                             'name="Voice" start="0s" duration="1s" enabled="0"'), encoding="utf-8")
+    assert "disabled clip" not in await _call("deliver", "export_edl", path, confirm_unreviewed=True)
 
     # A cut with no sound at all gets no audio clips invented for it.
     silent = cut(WHOLE.replace("/>", ' srcEnable="video"/>'), "silent")

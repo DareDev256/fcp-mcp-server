@@ -679,6 +679,8 @@ class MediaRef:
     # has_audio above already follow it; this says the clip CHOSE one half,
     # which an asset with no sound declared does not.
     src_enable: str = "all"
+    # The file itself declares a picture and no sound (a screen recording).
+    silent_file: bool = False
 
 
 @dataclass(frozen=True)
