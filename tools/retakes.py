@@ -35,7 +35,11 @@ def _plan(modifier, clip_name, window):
     cache = {}
     cuts = []
     ranges = {}
-    for slot, clip in modifier._iter_spine_clips():
+    clips = list(modifier._iter_spine_clips())
+    names = sorted({clip.get("name", "") for _, clip in clips})
+    if clip_name is not None and clip_name not in names:
+        raise ValueError(f"No clip named {clip_name!r} on the primary storyline. It has: {', '.join(names[:12])}")
+    for slot, clip in clips:
         name = clip.get("name", "")
         if clip_name is not None and name != clip_name:
             continue
@@ -48,6 +52,9 @@ def _plan(modifier, clip_name, window):
             raise ValueError(f"{name!r} has no cached transcript. Run transcript.transcribe_media first.")
         if clip.find("timeMap") is not None:
             raise ValueError(f"{name!r} is retimed. Remove retakes before changing the clip's speed.")
+        if any(node.get("scaleEnabled") != "0" for node in clip.findall("conform-rate")):
+            raise ValueError(f"{name!r} does not play at its file's own speed: its frame rate is conformed to the "
+                             "sequence. Its transcript times cannot place a cut.")
 
         clip_in = parse_seconds(clip.get("start", asset.get("start"))) - parse_seconds(asset.get("start"))
         duration = parse_seconds(clip.get("duration"))

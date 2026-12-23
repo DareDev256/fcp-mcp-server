@@ -138,8 +138,8 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 #### v0.10–0.12 — Media Intelligence — 3 tools
 `detect_media_silence` (analyzes each clip's real source audio with ffmpeg silencedetect and maps silence spans into timeline time) · `remove_media_silence` (cuts detected silence out of the timeline with ripple — clips split around silence, padding keeps edits breathing, non-destructive output) — both require ffmpeg, degrade gracefully without it · `detect_beats` (musical beat + tempo detection via librosa, writes a beats JSON that chains into `import_beat_markers` + `snap_to_beats`; needs the optional `[intelligence]` extra)
 
-#### v0.13.0 / v0.18.0 — Transcript Intelligence — 4 tools
-`transcribe_media` · `edit_by_transcript` · `remove_filler_words` · `transcript_pack` (v0.18.0 — one page of everything said; every one of these four takes `backend: "elevenlabs"` for speakers and audio events) · `remove_retakes`
+#### v0.13.0 / v0.18.0 — Transcript Intelligence — 5 tools
+`transcribe_media` · `edit_by_transcript` · `remove_filler_words` · `transcript_pack` (v0.18.0 — one page of everything said; each of these four takes `backend: "elevenlabs"` for speakers and audio events) · `remove_retakes`
 
 `remove_retakes` takes `filepath` and an optional `clip_name` on the primary storyline. It compares
 cached word timestamps from `transcribe_media`, looking for similar runs of at least four words on

@@ -313,3 +313,22 @@ async def test_apply_uses_guard_and_can_be_undone(interview):
     assert "Undid 1 operation" in undo[0].text
     assert not output.exists()
     assert project.read_bytes() == original
+
+
+async def test_a_clip_name_that_matches_nothing_is_an_error_not_no_retakes(interview):
+    project, _ = interview
+    reply = await remove_retakes(project, clip_name="Intervew")
+    assert "Intervew" in reply and "Interview" in reply
+    assert "cuts" not in reply
+
+
+@pytest.mark.parametrize("scale, refused", [(None, True), ("0", False)])
+async def test_a_rate_conformed_clip_is_refused_unless_scaling_is_off(interview, scale, refused):
+    project, _ = interview
+    tree = ET.parse(project)
+    node = ET.SubElement(tree.find(".//spine/asset-clip"), "conform-rate", srcFrameRate="60")
+    if scale:
+        node.set("scaleEnabled", scale)
+    tree.write(project)
+    reply = await remove_retakes(project)
+    assert ("frame rate is conformed" in reply) is refused
