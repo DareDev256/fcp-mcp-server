@@ -278,7 +278,7 @@ def _proposal_text(p, sides: tuple, unread: bool) -> str:
     if p.not_searched:
         out += (f"Not searched: noise_db {', '.join(f'{float(level):g}' for level in p.not_searched)}. That loud, "
                 "speech here reads as quiet and the pauses cannot be told apart for a fair test. "
-                f"With {fit.MIN_CUTS_APART} finished cuts or more, every level is searched.\n\n")
+                f"Every level is searched when there are enough finished cuts to compare (at least {fit.MIN_CUTS_APART}).\n\n")
     if p.settings is None:
         out += f"None. {p.why}" + (" Pauses inside clips that could not be read are not counted.\n" if unread else "\n")
         if p.now is not None:
