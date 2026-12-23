@@ -109,8 +109,8 @@ on savePanel(appName)
   tell application "System Events" to tell process appName
     repeat with w in windows
       if my ident(w) is "save-panel" then return contents of w
-      repeat with s in sheets of w
-        if my ident(s) is "save-panel" then return contents of s
+      repeat with box in sheets of w
+        if my ident(box) is "save-panel" then return contents of box
       end repeat
     end repeat
   end tell
@@ -219,8 +219,8 @@ class Desktop:
         return said
 
     def _in_folder_sheet(self, body: str) -> str:
-        """Run *body* with ``s`` set to the panel's Go to Folder sheet, or return "no"."""
-        return self._panel(f'repeat with s in sheets of p\nif my ident(s) is "GoToWindow" then\n{body}\n'
+        """Run *body* with ``box`` set to the panel's Go to Folder sheet, or return "no"."""
+        return self._panel(f'repeat with box in sheets of p\nif my ident(box) is "GoToWindow" then\n{body}\n'
                            'end if\nend repeat\nreturn "no"')
 
     def _front_guard(self, keys: str) -> str:
@@ -264,12 +264,12 @@ class Desktop:
         return self._panel(self._front_guard('keystroke "g" using {command down, shift down}')) == "sent"
 
     def set_folder(self, folder: str) -> None:
-        self._in_folder_sheet(f'set value of my within(s, "PathTextField") to {_quote(folder)}\nreturn "ok"')
+        self._in_folder_sheet(f'set value of my within(box, "PathTextField") to {_quote(folder)}\nreturn "ok"')
 
     def press_return(self, folder: str) -> bool:
         """Return in the folder sheet, only while it is open and holds *folder*."""
         return self._in_folder_sheet(
-            f'if (value of my within(s, "PathTextField")) is not {_quote(folder)} then return "no"\n'
+            f'if (value of my within(box, "PathTextField")) is not {_quote(folder)} then return "no"\n'
             + self._front_guard("key code 36")) == "sent"
 
     def shown_name(self, folder: Path) -> str:
@@ -299,7 +299,7 @@ class Desktop:
 
     def cancel(self) -> None:
         """Close the folder sheet if it is open, then the save panel."""
-        _quietly(lambda: self._in_folder_sheet('click my within(s, "CloseButton")\ndelay 0.4\nreturn "ok"'))
+        _quietly(lambda: self._in_folder_sheet('click my within(box, "CloseButton")\ndelay 0.4\nreturn "ok"'))
         self._panel('click my within(p, "CancelButton")\nreturn "ok"')
 
 
@@ -504,7 +504,7 @@ def _wait_for_file(mac: Desktop, target: Path, sleep: Callable[[float], None]) -
             if held >= 2 and _reads_as_xml(path):
                 return path
         sleep(0.5)
-    raise FetchRefusedError(f"Final Cut Pro did not finish writing {target.name} in {SAVE_SECONDS} seconds. "
+    raise FetchRefusedError(f"Final Cut Pro did not finish writing {target.name} in {plural(SAVE_SECONDS, 'second')}. "
                             "Look for a message in Final Cut Pro.")
 
 
