@@ -17,6 +17,7 @@ Every call is `<tool>` with `{"action": "...", "args": {...}}`.
    - The call blocks up to `verify_timeout`. It always sends an `_import` copy with import options injected, never your original.
    - push_to_fcp is a gated deliver action: it needs a matching preview_render (see qc-and-deliver). Do not pass `confirm_unreviewed=true`; let the user decide at the dialog.
 4. Read the reply. Verified imports say "Imported into Final Cut Pro". "Sent to Final Cut Pro" plus "NOT VERIFIED: <reason>" means the import was not observed (verification skipped, or a project with that name already existed so its presence proves nothing). Report that wording, then check with list_fcp_libraries and tell the user what you see.
+5. When the user has edited in Final Cut and wants to go on here: `watch` `{"action": "fetch_open_project", "args": {}}`. Final Cut comes forward for a few seconds, so say so first. Work on the file it returns, never on the older one. If it refuses, tell the user its reason; do not retry in a loop. For a project that is not open: `watch` `{"action": "fetch_project", "args": {"library": "~/Movies/Shoot.fcpbundle", "project": "Cut 3"}}`.
 
 Known failures:
 - Automation error -1743 or "not allowed": the host app lacks permission to control Final Cut. The user grants it in System Settings > Privacy & Security > Automation. A pending permission prompt can sit behind other windows and holds every event until it is answered. The server falls back to Launch Services and proves the import from the library bundle on disk; say that is how it was checked.
