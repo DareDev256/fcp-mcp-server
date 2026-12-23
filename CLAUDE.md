@@ -2,7 +2,7 @@
 
 ## What This Is
 
-MCP server that reads/writes Final Cut Pro XML (FCPXML) files. 15 grouped tools (`inspect`, `diagnose`, `edit`, `mark`, `generate`, `transcript`, `deliver`, `preview`, `watch`, `index`, `scenes`, `organize`, `find`, `view`, `gen`) are advertised by default, dispatching into 114 underlying operations for timeline analysis, batch editing, QC, generation, multi-track support, media relink, NLE export, transcript-based editing (local Whisper, or ElevenLabs Scribe opt-in for speakers), shot-boundary detection, bulk library organization with a journal-backed `undo`, tiered shot search (transcript → metadata → offline MLX captions), a read-only footage finder for a drive (`find_footage`), a per-cut filmstrip the agent checks its own cuts with (`look`), a review gate on `deliver`, an MCP Apps timeline the host renders inline (`view`), generative fill behind a quote-then-confirm money gate (`gen`), an `expected_sha256` project guard on every filepath action, and LIVE FCP control (push_to_fcp / list_fcp_libraries via Apple events). Set `FCP_MCP_LEGACY_TOOLS=1` to also advertise the 78 flat tool schemas (93 advertised in total; the 36 operations born as group actions — preview, watch, index, scenes, organize, find, view, gen, import_edl_json, transcript_to_captions, captions_to_srt, remove_retakes — have no flat schema). Reads FCPXML 1.8–1.14 (incl. `.fcpxmld` bundles with sidecar preservation), writes 1.13 by default. Dual-mode (XML + Live) direction: `docs/CAPABILITY-AUDIT-2026-06.md`.
+MCP server that reads/writes Final Cut Pro XML (FCPXML) files. 15 grouped tools (`inspect`, `diagnose`, `edit`, `mark`, `generate`, `transcript`, `deliver`, `preview`, `watch`, `index`, `scenes`, `organize`, `find`, `view`, `gen`) are advertised by default, dispatching into 116 underlying operations for timeline analysis, batch editing, QC, generation, multi-track support, media relink, NLE export, transcript-based editing (local Whisper, or ElevenLabs Scribe opt-in for speakers), shot-boundary detection, bulk library organization with a journal-backed `undo`, tiered shot search (transcript → metadata → offline MLX captions), a read-only footage finder for a drive (`find_footage`), a per-cut filmstrip the agent checks its own cuts with (`look`), a review gate on `deliver`, an MCP Apps timeline the host renders inline (`view`), generative fill behind a quote-then-confirm money gate (`gen`), an `expected_sha256` project guard on every filepath action, and LIVE FCP control (push_to_fcp / list_fcp_libraries via Apple events). Set `FCP_MCP_LEGACY_TOOLS=1` to also advertise the 78 flat tool schemas (93 advertised in total; the 36 operations born as group actions — preview, watch, index, scenes, organize, find, view, gen, import_edl_json, transcript_to_captions, captions_to_srt, remove_retakes — have no flat schema). Reads FCPXML 1.8–1.14 (incl. `.fcpxmld` bundles with sidecar preservation), writes 1.13 by default. Dual-mode (XML + Live) direction: `docs/CAPABILITY-AUDIT-2026-06.md`.
 
 ## Architecture
 
@@ -10,7 +10,7 @@ MCP server that reads/writes Final Cut Pro XML (FCPXML) files. 15 grouped tools 
 server.py           — MCP server entry point. 78 flat tool definitions, handlers, resources, prompts.
                       Dispatch dict pattern: TOOL_HANDLERS maps tool names → async handler functions.
 TOOL_GROUPS         — 15 grouped verbs advertised by default. Dispatch into
-                      TOOL_HANDLERS, which holds all 114 handlers. New groups are
+                      TOOL_HANDLERS, which holds all 116 handlers. New groups are
                       defined in tools/ and merged in by _merge_extra_tools().
                       Hiding a tool from list_tools does NOT stop it dispatching.
                       _journaled is the one seam every call crosses: the
@@ -268,6 +268,17 @@ fcpxml/render.py    — Probes every source (probe_source), executes the graph w
 fcpxml/watchfolder.py — Export detection. Digests CONTENT, not (mtime, size): two
                       exports of equal byte count in one timestamp tick are otherwise
                       indistinguishable from no export at all.
+fcpxml/fcp_fetch.py — Presses File > Export XML through Accessibility (watch.fetch_open_project).
+                      Each Desktop method is one AppleScript; fetch() is the order and
+                      every refusal, tested on a stand-in Mac. AppKit's save panel has
+                      fixed identifiers in every language; menu items do not, so they are
+                      matched by Final Cut's own localized titles. Never launches Final
+                      Cut, never presses Replace, checks the front app before every
+                      keystroke. server._NOT_AUTOPUSHED keeps a fetch from being pushed back.
+fcpxml/fcp_library.py — Reads a saved project (watch.fetch_project) with Apple's fcptool
+                      (13.0+). fcptool REWRITES the library it opens, exports included, so
+                      it only ever gets a copy of the databases (SQLite online backup,
+                      mode=ro); media paths are mapped back to the real library.
 fcpxml/bridges.py   — SpliceKit :9876 / CommandPost :27480. DETECTION ONLY, loopback
                       only. Their RPC signatures are unverified; never call them.
 fcpxml/edl.py       — video-use edl.json -> FCPXML. Schema is {sources, ranges, grade?}
@@ -473,5 +484,6 @@ and it is not done in the middle.
 - ffmpeg `concat` and `xfade` refuse inputs of different sizes, and since ffmpeg 7 that surfaces as "Nothing was written into output file, because at least one of its streams received no packets" rather than a config error. Never scale sources independently; overlay each onto one canvas
 - ffmpeg 6.1 (Ubuntu's apt build, what CI runs) silently drops an `overlay` whose secondary stream starts in the future (`setpts=...+N/TB` plus an `enable` window) when it is chained after another overlay; 9.x draws it. Keep every overlay's inputs in step from frame 0 (transparent padding). The local 9.x suite cannot see this; CI can
 - `<video ref>` is the PICTURE component of an asset and `<audio ref>` the sound; a `<video>` element's sound is not in the cut. The DTD leaves `hasAudio`/`hasVideo` `#IMPLIED`: Final Cut writes `hasAudio="1"` when there is sound, so the renderer reads absence as none (`declaresAudio`), while the older `hasAudio` resource field still defaults to true for the tools that read it
+- `srcEnable` (`all|audio|video`) on an `<asset-clip>` says which half of its media it plays: detached sound is a picture clip with `video` plus a connected one with `audio`. The parser puts the choice in `MediaRef.src_enable` (a `<video>` / `<audio>` element makes the same choice) and in `has_video` / `has_audio`; a reader that walks `media_clips()` for frames or for sound must ask
 - `adjust-transform` position is in percent of the FRAME HEIGHT from the centre, y up (the 2x2 split-screen is +-44.4444 +-25 on 16:9); scale applies after the conform. Apple's DTD does not state the units; this reading is from an FCP 12.4 hand check (storytold/filmcraft#2639) and matches the split-screen values
 - `push_to_fcp` ALWAYS sends an `<import-options>`-injected copy, never the original: `<name>_import.fcpxml`, or for a bundle `<name>_import.fcpxmld` (copied whole, sidecars included, options in its `Info.fcpxml`); no copy path means a temp copy. A document without a `library location` makes Final Cut 12.3 raise a library picker that blocks the Apple event (bundle) or import nothing (flat). Until 0.27.1 both bundles and autopush were sent bare

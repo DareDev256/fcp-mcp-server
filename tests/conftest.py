@@ -51,6 +51,15 @@ def _never_paint_the_operators_screen(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _never_press_final_cuts_menus(monkeypatch):
+    """fetch_open_project drives the Final Cut Pro that is open on this Mac.
+    To every test it is closed; the fetch tests pass their own stand-in."""
+    from fcpxml import fcp_fetch
+
+    monkeypatch.setattr(fcp_fetch.Desktop, "running", lambda self: False)
+
+
+@pytest.fixture(autouse=True)
 def _never_open_final_cut(monkeypatch):
     """push_to_fcp falls back to Launch Services' ``open -a "Final Cut Pro"``
     when Apple Events are blocked (0.35.0). A test whose Apple Event is faked

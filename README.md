@@ -16,7 +16,7 @@ Python 3.10+ · Final Cut Pro for Mac 10.4 to 12.4 ([compatibility](#compatibili
 claude mcp add fcpxml -e FCP_PROJECTS_DIR=~/Movies -- uvx fcp-mcp-server
 ```
 
-Then `File → Export XML…` in Final Cut Pro, and ask Claude to work on the file.
+Then open your project in Final Cut Pro and ask Claude to fetch it and work on it. (`File → Export XML…` by hand works too.)
 
 If it saves you an edit, a star on GitHub is how the next editor finds it.
 
@@ -70,7 +70,7 @@ the whole cut, filmstrips with their waveforms, Final Cut's role colours, a glyp
 per marker kind, a playhead that snaps to cuts, buttons that call the other
 tools.
 
-**Cut it.** 15 grouped tools, 114 operations: trims, splits, silence removal,
+**Cut it.** 15 grouped tools, 116 operations: trims, splits, silence removal,
 markers from transcripts and beats, rough cuts, keyframes and speed ramps,
 transcript edits, cross-NLE export, and a push into a running Final Cut Pro.
 
@@ -97,6 +97,21 @@ operation is its `action` (`find.find_footage` is the `find` tool with `"action"
 | "Build a 60-second rough cut from the Interview clips and push it into Final Cut." | `generate.auto_rough_cut`, then `deliver.push_to_fcp` |
 
 More prompts, and the chain of calls behind each one: [docs/TOOLS.md](docs/TOOLS.md#prompt-cookbook).
+
+## New in 0.45.0
+
+**Ask for the project you have open.** `watch.fetch_open_project` presses `File > Export XML` for you, saves the file
+under a new name, and puts the app you were in back in front. It needs macOS's Accessibility permission once, never
+edits the project, and refuses if a dialog is open or the wrong project is in the timeline. With Final Cut Pro 13 or
+later, `watch.fetch_project` reads a saved project out of a library without touching the screen. What was tried, and
+what was not: [the run](docs/fetch-validation.md).
+
+## New in 0.44.0
+
+**Detached sound is heard once.** If you detach a clip's audio, or use only a clip's picture or only its sound,
+previews no longer play it twice, and the counts and checks read it right. The FCP7 XML export now keeps the
+storyline's sound when music sits below it, and writes a voiceover above it as sound. Export again if you sent
+one of those. Details in [CHANGELOG.md](CHANGELOG.md).
 
 ## New in 0.43.0
 
@@ -297,7 +312,7 @@ it needs `mcp` 2.x.
 ## Tools
 
 Fifteen groups: `inspect`, `diagnose`, `edit`, `mark`, `generate`, `transcript`, `deliver`, `preview`, `watch`,
-`index`, `scenes`, `organize`, `find`, `view` and `gen`. What each covers, all 114 operations, the built-in
+`index`, `scenes`, `organize`, `find`, `view` and `gen`. What each covers, all 116 operations, the built-in
 prompts, the environment variables and the timestamp formats are in [docs/TOOLS.md](docs/TOOLS.md).
 
 Every call takes the grouped form — the tool name is the group, and the
@@ -329,7 +344,7 @@ run time, so there is no fixture to keep.*
 
 | Page | What is in it |
 |---|---|
-| [Tool reference](docs/TOOLS.md) | The 15 groups, all 114 operations, built-in prompts, prompt cookbook, generative fill, MCP tasks and skills, timestamp parsing, environment variables |
+| [Tool reference](docs/TOOLS.md) | The 15 groups, all 116 operations, built-in prompts, prompt cookbook, generative fill, MCP tasks and skills, timestamp parsing, environment variables |
 | [Preview pictures](docs/PREVIEW.md) | The `preview://` page, the labelled proof pictures, the MCP Apps timeline |
 | [How it works](docs/HOW-IT-WORKS.md) | What Claude reads, the round trip, Live mode, design rules, the code layout, the tests |
 | [When to use it](docs/COMPARE.md) | What it is good for, and how it compares with SpliceKit, CommandPost and other tools |
@@ -356,7 +371,7 @@ curve actions, imported into Final Cut Pro 12.4 without warnings. See
 | Component | Supported Versions |
 |-----------|--------------------|
 | FCPXML format | reads v1.8 – v1.14, and 1.15 in part (below) · writes v1.13 (modified files keep their source version) |
-| Final Cut Pro | **for Mac** 10.4+ through 12.4. 13.0 (2026-11-18, FCPXML 1.15): one export, edit and import round trip passed on a generated test clip (a marker and a speed change, 2026-12-03). From 0.37.2 a new speed keeps a retimed clip's frame sampling; in the one `vsa-motion-blur` test Final Cut changed it to `nearest-neighbor` on import. Camera footage is not yet checked · flat `.fcpxml` and `.fcpxmld` bundles (sidecars preserved). Final Cut Pro for iPad has no documented FCPXML import or export, so it is not supported |
+| Final Cut Pro | **for Mac** 10.4+ through 12.4. 13.0 (2026-11-18, FCPXML 1.15): one export, edit and import round trip passed on a generated test clip (a marker and a speed change, 2026-12-03). From 0.37.2 a new speed keeps a retimed clip's frame sampling; in the one `vsa-motion-blur` test Final Cut changed it to `nearest-neighbor` on import. Captions, retake cuts and a J-cut opened in 13.0.1 (2026-12-23). Camera footage is not yet checked · flat `.fcpxml` and `.fcpxmld` bundles (sidecars preserved). Final Cut Pro for iPad has no documented FCPXML import or export, so it is not supported |
 | Python | 3.10, 3.11, 3.12 |
 | MCP protocol | Spec versions are dates; the installed `mcp` SDK negotiates one. `mcp` 1.28.1 speaks up to 2025-11-25 and `mcp` 2.3.0 up to 2026-07-28, the current spec (checked 2026-11-12). Tasks, elicitation by `InputRequiredResult` and skills over MCP need 2026-07-28, so `mcp` 2.x; on 1.x elicitation still works over `elicitation/create` |
 | `mcp` SDK | 1.21.1 through 2.x — both the decorator API and the `add_request_handler` API that replaced it. CI tests the declared floor and 2.x on every push |

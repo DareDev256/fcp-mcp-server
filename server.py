@@ -71,7 +71,7 @@ from fcpxml.transcribe import transcribe  # noqa: F401  (patched by tests; see a
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
 
-__version__ = "0.43.0"
+__version__ = "0.45.0"
 
 server = Server("fcp-mcp-server", version=__version__)
 # Set after construction: the keyword arrived partway through 1.x, and both
@@ -2252,6 +2252,12 @@ def _detect_gaps(tl: Any, *, min_gap_frames: int = 1) -> list:
     return gaps
 
 
+def _sound_only(clip: Any) -> bool:
+    """The clip plays its media's sound and not its picture (srcEnable="audio")."""
+    media = getattr(clip, "media", None)
+    return media is not None and media.src_enable == "audio"
+
+
 def _detect_duplicate_groups(tl: Any, *, mode: str = "same_source", include_connected: bool = False) -> list:
     """Group clips that share a source media reference.
 
@@ -2261,8 +2267,9 @@ def _detect_duplicate_groups(tl: Any, *, mode: str = "same_source", include_conn
     cutaway from the same take shows the same frames twice).
     """
     source_groups: dict[str, list[dict]] = {}
-    # a disabled clip shows no frames, so it duplicates none
-    for clip in (c for c in tl.clips if getattr(c, 'enabled', True)):
+    # a disabled clip shows no frames, so it duplicates none; nor does a clip
+    # that plays only its sound (a detached one beside its own picture)
+    for clip in (c for c in tl.clips if getattr(c, 'enabled', True) and not _sound_only(c)):
         source_key = clip.media_path or clip.name
         if source_key not in source_groups:
             source_groups[source_key] = []
@@ -2275,7 +2282,7 @@ def _detect_duplicate_groups(tl: Any, *, mode: str = "same_source", include_conn
             'timecode': format_timecode(clip.start),
         })
     for clip in (getattr(tl, 'connected_clips', []) or []) if include_connected else []:
-        if not clip.media_path or not getattr(clip, 'enabled', True):
+        if not clip.media_path or not getattr(clip, 'enabled', True) or _sound_only(clip):
             continue
         at = clip.timeline_start or clip.offset
         source_groups.setdefault(clip.media_path, []).append({
@@ -2593,7 +2600,8 @@ async def handle_list_keywords(arguments: dict) -> Sequence[TextContent]:
 async def handle_export_edl(arguments: dict) -> Sequence[TextContent]:
     project, tl = _require_timeline(arguments["filepath"])
     edl = f"TITLE: {tl.name}\nFCM: NON-DROP FRAME\n\n"
-    for i, c in enumerate(sorted(tl.media_clips(), key=lambda c: c.start.seconds), 1):
+    events = [c for c in tl.media_clips() if not _sound_only(c)]
+    for i, c in enumerate(sorted(events, key=lambda c: c.start.seconds), 1):
         source_in = c.source_start or Timecode(frames=0, frame_rate=c.duration.frame_rate)
         # Added in frames on the source's clock, so the source range is as long as the record range.
         source_out = Timecode(
@@ -4388,8 +4396,8 @@ async def handle_push_to_fcp(arguments: dict) -> Sequence[TextContent]:
             + result.get("verification_note", "verification was skipped")
         )
     lines.append(
-        "Note: Apple offers no programmatic export — to round-trip edits "
-        "back, use File > Export XML in FCP."
+        "To read the project back after editing in Final Cut, use "
+        "watch.fetch_open_project."
     )
     return _text_result("\n".join(lines))
 
@@ -4426,6 +4434,9 @@ async def handle_list_fcp_libraries(arguments: dict) -> Sequence[TextContent]:
 # library churn in Final Cut Pro, and that is the operator's call to make
 # rather than a default to inflict on them.
 _AUTOPUSH_OFF = {"", "0", "false", "no", "off"}
+
+
+_NOT_AUTOPUSHED = {"push_to_fcp", "fetch_open_project", "fetch_project"}
 
 
 def _autopush_enabled() -> bool:
@@ -5073,8 +5084,8 @@ async def _journaled(tool: str, action: str, arguments: dict, handler) -> Sequen
         result = _with_text(result, _with_hashes(result[0].text, hashes))
     # Autopush lives HERE, on the same seam, so every write handler gets it
     # without knowing: whatever this request wrote as FCPXML is pushed.
-    # push_to_fcp is the push; it is not pushed again.
-    if action != "push_to_fcp" and _autopush_enabled():
+    # push_to_fcp is the push, and a fetch came FROM Final Cut: neither goes back.
+    if action not in _NOT_AUTOPUSHED and _autopush_enabled():
         pushed = "".join(
             _maybe_autopush(p) for p in written if p.endswith((".fcpxml", ".fcpxmld"))
         )
