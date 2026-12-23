@@ -4245,6 +4245,10 @@ async def handle_reformat_timeline(arguments: dict) -> Sequence[TextContent]:
 from tools import clip_edits as _clip_edit_tools  # noqa: E402
 from tools import keyframes as _keyframe_tools  # noqa: E402
 from tools import retime as _retime_tools  # noqa: E402
+from tools.captions import (  # noqa: E402
+    handle_captions_to_srt,
+    handle_transcript_to_captions,
+)
 from tools.clip_edits import (  # noqa: E402
     handle_copy_filters,
     handle_edit_markers,
@@ -4573,6 +4577,8 @@ TOOL_HANDLERS = {
     "remove_filler_words": handle_remove_filler_words,
     "remove_retakes": handle_remove_retakes,
     "transcript_pack": handle_transcript_pack,
+    "transcript_to_captions": handle_transcript_to_captions,
+    "captions_to_srt": handle_captions_to_srt,
     "detect_beats": handle_detect_beats,
     "detect_silence_candidates": handle_detect_silence_candidates,
     "remove_silence_candidates": handle_remove_silence_candidates,
@@ -4608,10 +4614,7 @@ TOOL_HANDLERS = {
 
 TOOL_GROUPS: dict[str, dict] = {
     "inspect": {
-        "description": (
-            "Read a timeline or project without changing it. Use this first to "
-            "understand what you are working with."
-        ),
+        "description": "Read a timeline or project without changing it. Use this first.",
         "actions": [
             "list_projects", "analyze_timeline", "analyze_pacing", "list_clips",
             "list_markers", "list_roles", "list_keywords", "list_effects",
@@ -4670,10 +4673,11 @@ TOOL_GROUPS: dict[str, dict] = {
         ],
     },
     "transcript": {
-        "description": "Transcribe locally and edit by what was said. Remove filler words and retakes.",
+        "description": "Transcribe, cut by speech, caption.",
         "actions": [
             "transcribe_media", "edit_by_transcript", "remove_filler_words",
-            "transcript_pack", "remove_retakes",
+            "remove_retakes",
+            "transcript_pack", "transcript_to_captions", "captions_to_srt",
         ],
     },
     "deliver": {

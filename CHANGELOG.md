@@ -18,6 +18,10 @@ Resolve or another NLE yet; they are checked against the files themselves.
 - **Find and cut retakes from a cached transcript.** `transcript.remove_retakes` shows the timecodes
   for the earlier take and the line it keeps. Pass `apply: true` to ripple the cuts into a new copy,
   with an optional J- or L-cut to overlap the audio at each join. Undo puts the edited copy aside.
+- **Write Final Cut captions from a cached transcript and export them as SRT.**
+  `transcript_to_captions` wraps the words at sentence ends and pauses and anchors
+  iTT or SRT captions to their clips. `captions_to_srt` writes those captions or
+  Final Cut's own captions with times measured from the start of the timeline.
 
 ### Fixed
 - **Blade cuts keep tight sequences tight.** Removing silence or filler words now checks whether the

@@ -53,7 +53,7 @@ The flat tools will not be removed before a 1.0 release.
 
 ## All 111 Operations
 
-The 112 operations below are what the 15 groups in [Tools](#tools) dispatch
+The 114 operations below are what the 15 groups in [Tools](#tools) dispatch
 to — every `action` value the groups accept. The 78 flat-schema operations are
 still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 
@@ -138,8 +138,8 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 #### v0.10–0.12 — Media Intelligence — 3 tools
 `detect_media_silence` (analyzes each clip's real source audio with ffmpeg silencedetect and maps silence spans into timeline time) · `remove_media_silence` (cuts detected silence out of the timeline with ripple — clips split around silence, padding keeps edits breathing, non-destructive output) — both require ffmpeg, degrade gracefully without it · `detect_beats` (musical beat + tempo detection via librosa, writes a beats JSON that chains into `import_beat_markers` + `snap_to_beats`; needs the optional `[intelligence]` extra)
 
-#### v0.13.0 / v0.18.0 — Transcript Intelligence — 5 tools
-`transcribe_media` · `edit_by_transcript` · `remove_filler_words` · `transcript_pack` (v0.18.0 — one page of everything said; each of these four takes `backend: "elevenlabs"` for speakers and audio events) · `remove_retakes`
+#### v0.13.0 / v0.18.0 — Transcript Intelligence — 7 tools
+`transcribe_media` · `edit_by_transcript` · `remove_filler_words` · `transcript_pack` (v0.18.0 — one page of everything said; every one of the four takes `backend: "elevenlabs"` for speakers and audio events) · `transcript_to_captions` · `captions_to_srt` · `remove_retakes`
 
 `remove_retakes` takes `filepath` and an optional `clip_name` on the primary storyline. It compares
 cached word timestamps from `transcribe_media`, looking for similar runs of at least four words on
@@ -148,6 +148,15 @@ timecodes for both takes. `apply: true` ripples the earlier takes out into a new
 accepts `output_path`. Set `split` to `j` or `l` and `frames` to the audio overlap in whole frames
 (six by default). Split edits require enough media and room at the new join. Run retake removal
 before retiming a clip, splitting its audio, or attaching connected clips to it.
+
+`transcript_to_captions` reads cached word timestamps from `transcribe_media` and writes captions
+into a new FCPXML copy, attached to their clips on the primary storyline: at most two lines of 42
+characters, one to six seconds each, breaking at sentence ends and pauses. `format` is `iTT`
+(default) or `SRT`, `language` a tag such as `en` or `fr-CA`. Clips that are retimed, conformed to
+another frame rate, without a cached transcript or too short for their speech are skipped and named
+in the reply. A project that already has captions in that language is refused.
+`captions_to_srt` writes a timeline's captions, these or Final Cut's own, as an `.srt` timed from
+the start of the timeline. Pass `language` when the timeline holds more than one.
 
 #### v0.9.0 — Live Mode (macOS + Final Cut Pro) — 2 tools
 `push_to_fcp` (zero-click FCPXML import into the running FCP via Apple event) · `list_fcp_libraries` (enumerate open libraries/events/projects)
