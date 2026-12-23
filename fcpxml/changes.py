@@ -22,7 +22,12 @@ changed and its place on the timeline changed too. Everything else that ends
 up at another time only slid, and is counted in the summary, not listed; so
 ``shifted_only`` is false on every change that is listed.
 
-A gap is an item like a clip: it can be added, removed or change length.
+A gap is an item like a clip: it can be added, removed or change length. A
+caption on a storyline takes time, as in the parser, but is not a clip.
+
+A marker that is on another clip than before moved, whatever its time, unless
+its clip was bladed and it stayed on its own frame. The marker of a removed
+clip went with that clip; it is never paired with one on an unrelated clip.
 
 Nothing that differs is passed over in silence. What this module does not
 judge (effects, keyframes, multicam angles, captions, ...) is compared as a
@@ -52,8 +57,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .journal import file_hash
+from .media_clock import drop_per_minute, smpte_label
 from .media_intel import media_src_to_path
-from .models import Timecode
 from .parser import _MAX_FILE_SIZE_BYTES, original_media_rep
 from .rational import fcp_frame_rate_name, format_exact_seconds, parse_seconds, rational_fps
 from .safe_xml import safe_parse
@@ -90,7 +95,9 @@ _CHILD_LABELS = {
     "adjust-transform": "rotation, anchor and other transform settings", "adjust-blend": "blend mode",
     "adjust-volume": "other volume settings", "text": "title styling", "text-style-def": "title styling",
     "param": "title and generator settings", "timeMap": "speed map settings",
+    "text runs": "title spacing and where its styles change", "audition off": "audition settings",
 }
+_MAP_DEFAULTS = {"frameSampling": "floor", "preservesPitch": "1"}
 _UNORDERED = {"keyword", "rating", "caption", "mc-source", "marker", "chapter-marker"}
 _TIME = re.compile(r"-?\d+(?:\.\d+)?(?:/\d+)?s\Z")
 
@@ -136,6 +143,19 @@ def _style_names(elem: ET.Element) -> dict:
     return {d.get("id"): f"style {i}" for i, d in enumerate(elem.findall("text-style-def"))}
 
 
+def _words(parent: ET.Element, text: Optional[str]) -> str:
+    """Character data as it counts. White space between elements is only the
+    file's layout, except in a title, where a space is a space."""
+    text = text or ""
+    if text.strip() or parent.tag == "text-style" or parent.tag == "text" and "\n" not in text:
+        return text
+    return ""
+
+
+def _all_words(elem: ET.Element) -> str:
+    return _words(elem, elem.text) + "".join(_all_words(c) + _words(elem, c.tail) for c in elem)
+
+
 def _digest(value) -> str:
     return hashlib.sha256(repr(value).encode("utf-8")).hexdigest()
 
@@ -166,7 +186,7 @@ class _Resources:
 
     def canon(self, elem: ET.Element, styles: Optional[dict] = None):
         """An element as plain data: attribute order, spelling of a time, ids
-        and white space do not count; everything else does."""
+        and the file's layout do not count; everything else does."""
         if elem.find("text-style-def") is not None:
             styles = _style_names(elem)
         attrs = []
@@ -180,9 +200,8 @@ class _Resources:
             elif _TIME.match(value):
                 value = str(_seconds(value))
             attrs.append((name, value))
-        children = [self.canon(c, styles) for c in elem if c.tag != "bookmark"]
-        return (elem.tag, sorted(attrs), (elem.text or "") if elem.tag == "text-style" else (elem.text or "").strip(),
-                children)
+        children = [(self.canon(c, styles), _words(elem, c.tail)) for c in elem if c.tag != "bookmark"]
+        return (elem.tag, sorted(attrs), _words(elem, elem.text), children)
 
     def reach(self, elem: ET.Element) -> None:
         """Note every resource *elem* uses, directly or through another."""
@@ -207,7 +226,7 @@ class _Item:
     __slots__ = (
         "kind", "name", "lane", "at", "length", "start", "origin", "src_in", "src_out", "speed", "smooth",
         "source", "key", "uid", "enabled", "props", "text", "rest", "host", "offset", "track", "pos",
-        "markers", "index", "shows", "slack", "mapped",
+        "markers", "index", "shows", "slack", "mapped", "points", "interps", "readings", "clock", "timed",
     )
 
     @property
@@ -222,8 +241,8 @@ class _Item:
         return (self.kind, self.key, self.name, self.text, self.file_in, self.file_out, self.length)
 
     def full(self):
-        return (*self.strong(), self.enabled, tuple(sorted(self.props.items())), self.speed,
-                tuple(sorted(self.rest.items())))
+        return (*self.strong(), self.enabled, tuple(sorted(self.props.items())), self.speed, self.points,
+                self.start if self.points else None, tuple(sorted(self.rest.items())))
 
 
 class _Track:
@@ -234,6 +253,7 @@ class _Track:
         self.lane, self.host, self.offset, self.at = lane, host, offset, at
         self.items: list[_Item] = []
         self.transitions: list[_Transition] = []
+        self.length = Fraction(0)
 
 
 class _Transition:
@@ -277,8 +297,10 @@ class _Cut:
         spine = sequence.find("spine")
         main = _Track(0)
         self.tracks.append(main)
-        self._read_track(spine if spine is not None else ET.Element("spine"), main)
-        self.length = sum((i.length for i in main.items), Fraction(0))
+        spine = spine if spine is not None else ET.Element("spine")
+        for label, found in self._read_track(spine, main):
+            self.extras[_CHILD_LABELS.get(label, label)].append(found)
+        self.length = main.length
         for child in sequence:
             if child.tag in _MARKERS:
                 self._read_marker(child, None)
@@ -305,12 +327,21 @@ class _Cut:
             "audio layout": sequence.get("audioLayout", "not stated"),
             "audio rate": sequence.get("audioRate", "not stated"),
         }
-        self.format_rest = _digest([o for o in others if o[0] != "colorSpace"])
+        self.starts = _seconds(sequence.get("tcStart"))
+        self.clock = (self.frame, sequence.get("tcFormat") == "DF")
+        self.format_rest = _digest([[o for o in others if o[0] != "colorSpace"], self._inside(fmt)])
         # FFVideoFormat1080p24 and "" say the same thing twice; the numbers above decide.
+
+    def _inside(self, elem: ET.Element, *known: str) -> tuple:
+        """The words and children of an element that is read by its attributes."""
+        return (_words(elem, elem.text), [self.res.canon(c) for c in elem if c.tag not in known])
 
     # -- items
 
-    def _read_track(self, elem: ET.Element, track: _Track) -> None:
+    def _read_track(self, elem: ET.Element, track: _Track) -> list:
+        """Read the track's items; the answer is what was not read as one, as
+        (label, digest with its place), for the caller to keep."""
+        loose = []
         running = Fraction(0)
         previous: Optional[_Item] = None
         raw_cut: Optional[Fraction] = None
@@ -321,13 +352,15 @@ class _Cut:
                 track.transitions.append(item)
                 pending.append(item)
                 continue
-            if track.lane and child.tag == "caption":
-                self.extras["captions"].append(_digest(self.res.canon(child)))
-                continue
-            if child.tag in _MARKERS or child.get("duration") is None and child.tag not in _CLIP_TAGS:
-                self.extras["other storyline contents"].append(_digest(self.res.canon(child)))
-                continue
             local = running if not track.lane else _seconds(child.get("offset"), running)
+            if child.tag == "caption" or child.tag in _MARKERS or (
+                    child.get("duration") is None and child.tag not in _CLIP_TAGS):
+                place = (track.lane, track.offset, len(track.items), local - running)
+                loose.append(("caption" if child.tag == "caption" else "other storyline contents",
+                              _digest((place, self.res.canon(child)))))
+                if child.tag == "caption":  # no clip, but it takes its time, as in the parser
+                    running = local + _seconds(child.get("duration"))
+                continue
             item = self._read_item(child, track.lane, track.at + local, track.host, track.offset + local, track)
             item.slack = local - running  # a storyline item written away from the end of the one before it
             for t in pending:
@@ -336,15 +369,22 @@ class _Cut:
             previous = item
             running = local + item.length
             raw_cut = _seconds(child.get("offset")) + item.length if child.get("offset") is not None else None
+        track.length = running
+        words = "".join([_words(elem, elem.text), *(_words(elem, c.tail) for c in elem)])
+        return loose + ([("other storyline contents", words)] if words else [])
 
     def _read_item(self, elem: ET.Element, lane: int, at: Fraction, host: Optional[_Item],
                    offset: Fraction, track: Optional[_Track]) -> _Item:
         item = _Item()
         item.rest = {}
         labels: dict[str, list] = defaultdict(list)
+        wrapper = None
         if elem.tag == "audition" and len(elem):
-            labels["audition alternates"] = [self.res.canon(c) for c in elem[1:]]
-            elem = elem[0]  # the pick; Final Cut writes it first
+            wrapper, elem = elem, elem[0]  # the pick; Final Cut writes it first
+            labels["audition alternates"] = [self.res.canon(c) for c in wrapper[1:]]
+            labels["audition settings"] = [
+                *((k, v) for k, v in sorted(wrapper.attrib.items()) if k not in ("offset", "lane", "modDate", "enabled")),
+                _words(wrapper, wrapper.text)]
         item.lane, item.at, item.host, item.offset, item.track = lane, at, host, offset, track
         item.markers, item.index, item.pos = [], 0, 0
         item.text, item.slack = None, Fraction(0)
@@ -356,11 +396,19 @@ class _Cut:
         item.name = elem.get("name") or (resource.get("name") if resource is not None else "") or (
             "Gap" if elem.tag == "gap" else "Untitled")
         item.enabled = elem.get("enabled", "1") != "0"
-        if item.kind == "gap":
-            item.src_in, item.src_out = item.start, item.start + item.length
-            item.speed, item.smooth, item.mapped = Fraction(1), False, False
-        else:
-            self._read_speed(elem, item, labels)
+        if wrapper is not None and wrapper.get("enabled", "1") == "0":
+            labels["audition off"].append(f"the audition is off, its pick {item.enabled}")
+            item.enabled = False
+        item.clock = self._media_clock(elem, resource)
+        # A gap, a title or a still has no frames of its own: every one of
+        # them starts at the same clock time, which then says nothing.
+        item.timed = item.kind == "clip" and not (
+            resource is not None and resource.tag == "asset" and _seconds(resource.get("duration")) == 0)
+        item.src_in, item.src_out = item.start, item.start + item.length
+        item.speed, item.smooth, item.mapped = Fraction(1), False, False
+        item.points, item.interps, item.readings = (), frozenset(), None
+        if item.kind != "gap":
+            self._read_speed(elem, item, labels, resource)
         self._read_settings(elem, item, labels)
 
         if track is not None:
@@ -420,45 +468,78 @@ class _Cut:
         inner = resource.find("sequence")
         return _seconds(inner.get("duration")) if inner is not None else Fraction(0)
 
-    def _read_speed(self, elem: ET.Element, item: _Item, labels: dict) -> None:
+    def _media_clock(self, elem: ET.Element, resource: Optional[ET.Element]) -> tuple[Fraction, bool]:
+        """(one frame, drop-frame) of the media itself: its timecode is
+        counted at its own rate, not the timeline's."""
+        fmt = self.res.by_id.get(resource.get("format", "")) if resource is not None and resource.tag == "asset" else None
+        frame = _seconds(fmt.get("frameDuration")) if fmt is not None else Fraction(0)
+        return (frame, elem.get("tcFormat") == "DF") if frame > 0 else self.clock
+
+    def _read_speed(self, elem: ET.Element, item: _Item, labels: dict, resource: Optional[ET.Element]) -> None:
         """``speed`` is a ratio, or the tuple of a varying map's points; the
         source range is what the item plays, on its asset's clock."""
-        start, end = item.start, item.start + item.length
-        item.speed, item.smooth = Fraction(1), False
-        item.src_in, item.src_out = start, end
         node = elem.find("timeMap")
         item.mapped = node is not None
         if node is None:
             return
-        points = sorted((_seconds(p.get("time")), _seconds(p.get("value"))) for p in node.findall("timept"))
-        labels["timeMap"].append(sorted(node.attrib.items()))
-        labels["speed point settings"].append([sorted((k, v) for k, v in p.attrib.items() if k not in ("time", "value"))
-                                               for p in node.findall("timept")])
-        slopes = [(v1 - v0) / (t1 - t0) for (t0, v0), (t1, v1) in zip(points, points[1:]) if t1 > t0]
-        if not slopes:
-            item.speed = tuple(points)
+        labels["timeMap"] += [*sorted((k, v) for k, v in node.attrib.items() if _MAP_DEFAULTS.get(k) != v),
+                              _words(node, node.text), *(self.res.canon(m) for m in elem.findall("timeMap")[1:]),
+                              *(self.res.canon(c) for c in node if c.tag != "timept")]
+        # By time, and in the file's own order where two points share one: such
+        # a pair is a jump, and which of them comes first is what it says.
+        nodes = sorted(node.findall("timept"), key=lambda p: _seconds(p.get("time")))
+        for p in nodes:
+            more = [(k, str(_seconds(v)) if _TIME.match(v) else v) for k, v in sorted(p.attrib.items())
+                    if k not in ("time", "value", "interp")]
+            if more or any(self._inside(p)):
+                labels["speed point settings"].append((str(_seconds(p.get("time"))), more, self._inside(p)))
+        if not nodes:
             return
-        item.smooth = any(p.get("interp", "smooth2") != "linear" for p in node.findall("timept")) and len(points) > 2
-        constant = len(set(slopes)) == 1
-        covered = points[0][0] <= start and end <= points[-1][0]
-        if constant:
-            item.speed = slopes[0]
-            if covered:
-                a, b = (points[0][1] + (t - points[0][0]) * slopes[0] for t in (start, end))
-            else:
-                # A map written from 0 for a clip that starts later on its
-                # media's clock (change_speed does): the in-point is the clip's.
-                a, b = start, start + item.length * slopes[0]
-            item.src_in, item.src_out = min(a, b), max(a, b)
-            return
-        item.speed = tuple((t, v, p.get("interp", "smooth2")) for (t, v), p in zip(
-            points, sorted(node.findall("timept"), key=lambda p: _seconds(p.get("time")))))
-        lo, hi = max(start, points[0][0]), min(end, points[-1][0])
-        if hi > lo:
-            values = [v for t, v in points if lo <= t <= hi]
-            for (t0, v0), (t1, v1) in zip(points, points[1:]):
-                values += [v0 + (v1 - v0) * (t - t0) / (t1 - t0) for t in (lo, hi) if t0 <= t <= t1 and t1 > t0]
-            item.src_in, item.src_out = min(values), max(values)
+        points = [(_seconds(p.get("time")), _seconds(p.get("value"))) for p in nodes]
+        interps = [p.get("interp", "smooth2") for p in nodes]
+        item.points, item.interps = tuple(points), frozenset(interps)
+        pieces = [(*p, *q) for p, q in zip(points, points[1:]) if q[0] > p[0]]
+        jumps = any(p[0] == q[0] and p[1] != q[1] for p, q in zip(points, points[1:]))
+        slopes = {(v1 - v0) / (t1 - t0) for t0, v0, t1, v1 in pieces}
+        item.speed = slopes.pop() if len(slopes) == 1 and not jumps else tuple((*p, i) for p, i in zip(points, interps))
+        item.smooth = len(points) > 2 and interps.count("linear") < len(interps)
+        if pieces:
+            media = (item.origin, item.origin + _seconds(resource.get("duration"))) if (
+                resource is not None and resource.tag == "asset") else None
+            item.readings, from_zero = self._source_ranges(item, points, pieces, media, set(interps) == {"linear"})
+            item.src_in, item.src_out = item.readings[from_zero]
+
+    @staticmethod
+    def _source_ranges(item: _Item, points: list, pieces: list, media: Optional[tuple], linear: bool) -> tuple:
+        """((the range read on the clip's clock, the range read from zero),
+        which of the two holds).
+
+        Final Cut writes a map on the clip's own clock, with values on the
+        asset's. ``change_speed`` writes one from 0 whatever the clip's start
+        is; there the clip's start is its in-point.
+        """
+        def value(at: Fraction, after: bool) -> Fraction:
+            """The map at one time, carried on at its end speeds outside it;
+            *after* picks the side of a jump."""
+            t0, v0, t1, v1 = next(((p for p in reversed(pieces) if p[0] <= at) if after else
+                                   (p for p in pieces if at <= p[2])), pieces[0 if after else -1])
+            return v0 + (v1 - v0) * (at - t0) / (t1 - t0)
+
+        def played(lo: Fraction, hi: Fraction) -> tuple[Fraction, Fraction]:
+            seen = [value(lo, True), value(hi, False), *(v for t, v in points if lo < t < hi)]
+            return min(seen), max(seen)
+
+        start, end = item.start, item.start + item.length
+        first, last = points[0][0], points[-1][0]
+        local = played(start, end)
+        if media is not None and item.origin and not media[0] <= local[0] <= local[1] <= media[1]:
+            moved = local[0] + item.origin, local[1] + item.origin
+            if media[0] <= moved[0] and moved[1] <= media[1]:
+                local = moved  # values counted from the start of the file
+        low, high = played(Fraction(0), item.length)
+        from_zero = first == 0 and start > 0 and (start >= last or (
+            end > last == item.length and linear and len(points) == 2 and points[0][1] == 0))
+        return (local, (start, start + high - low)), from_zero
 
     def _read_settings(self, elem: ET.Element, item: _Item, labels: dict) -> None:
         """The five settings that are compared by value; the rest of each
@@ -483,6 +564,8 @@ class _Cut:
             rest = [r for r in rest if r not in (("enabled", "1"), ("mode", "0"), ("rotation", "0"), ("anchor", "0 0"))]
             if rest:
                 labels[child.tag].append(rest)
+            if words := _words(child, child.text):
+                labels[child.tag].append(words)
             for param in child:
                 self._keep(param, child.tag, labels)
 
@@ -502,6 +585,8 @@ class _Cut:
                 value = str(_seconds(value))
             labels[_ATTR_LABELS.get(name, f"clip setting {name}")].append((name, value))
         styles = _style_names(elem)
+        if words := "".join([_words(elem, elem.text), *(_words(elem, c.tail) for c in elem)]):
+            labels["nested clip contents"].append(words)
         for child in elem:
             if child.tag in ("adjust-volume", "adjust-transform", "adjust-blend", "timeMap"):
                 continue
@@ -511,16 +596,21 @@ class _Cut:
                 offset = _seconds(child.get("offset"))
                 track = _Track(int(child.get("lane", "1")), item, offset, item.at + offset - item.start)
                 self.tracks.append(track)
-                self._read_track(child, track)
+                for label, found in self._read_track(child, track):
+                    labels[label].append(found)
                 rest = [(k, v) for k, v in sorted(child.attrib.items()) if k not in ("lane", "offset")]
+                if not track.items and not track.transitions:
+                    rest.append(("empty", track.lane, str(offset)))
                 if rest:
                     labels["connected storyline settings"].append(rest)
             elif child.get("lane") is not None and child.tag != "caption":
                 offset = _seconds(child.get("offset"))
                 self._read_item(child, int(child.get("lane")), item.at + offset - item.start, item, offset, None)
             elif child.tag == "text":
-                item.text = "\n".join(filter(None, (item.text, "".join(child.itertext()).strip())))
-                labels["text"].append((sorted(child.attrib.items()), [self.res.canon(s, styles)[1] for s in child]))
+                item.text = "\n".join(filter(None, (item.text, _all_words(child).strip())))
+                runs = self.res.canon(child, styles)
+                labels["text"].append((runs[1], [(run[0], run[1], run[3]) for run, _ in runs[3]]))
+                labels["text runs"].append(runs)
             elif child.tag == "conform-rate":
                 if not self._own_rate(child):
                     labels[child.tag].append(self.res.canon(child))
@@ -544,11 +634,14 @@ class _Cut:
         m.name, m.host = elem.get("value", ""), host
         m.start = _seconds(elem.get("start"))
         m.length = _seconds(elem.get("duration"), self.frame)
-        m.at = m.start if host is None else host.at + m.start - host.start
+        if host is None:  # on the timeline's own clock, which begins at tcStart
+            m.at = m.start - self.starts if m.start >= self.starts else m.start
+        else:
+            m.at = host.at + m.start - host.start
         m.index = host.index if host else 0
         m.rest = _digest((elem.tag, m.length, sorted(
             (k, str(_seconds(v)) if _TIME.match(v) else v)
-            for k, v in elem.attrib.items() if k not in ("value", "start", "duration"))))
+            for k, v in elem.attrib.items() if k not in ("value", "start", "duration")), self._inside(elem)))
         self.markers.append(m)
         if host is not None:
             host.markers.append(m)
@@ -566,7 +659,8 @@ class _Cut:
             before = raw_cut - _seconds(elem.get("offset"))
             if 0 <= before <= t.length:
                 t.lead = before
-        t.rest = _digest([self.res.canon(c) for c in elem])
+        t.rest = _digest([sorted((k, v) for k, v in elem.attrib.items() if k not in ("name", "offset", "duration", "modDate")),
+                          self._inside(elem)])
         return t
 
     # -- the whole document
@@ -594,6 +688,7 @@ class _Cut:
             *(self.res.canon(c) for c in sequence if c is not spine and c.tag not in _MARKERS),
             *sorted((k, v) for k, v in project.attrib.items() if k not in _IGNORED_ATTRS | {"name"}),
             *(self.res.canon(c) for c in project if c is not sequence),
+            *sorted(spine.attrib.items()), *filter(None, (_words(e, e.text) for e in (project, sequence))),
         ]
 
         def outside(elem: ET.Element):
@@ -601,7 +696,8 @@ class _Cut:
                 return "the compared timeline"
             attrs = [(k, v) for k, v in sorted(elem.attrib.items()) if k not in _IGNORED_ATTRS | {"location", "version"}]
             if elem.tag in ("fcpxml", "library", "event"):
-                return (elem.tag, attrs, [outside(c) for c in elem if c.tag not in ("resources", "import-options")])
+                return (elem.tag, attrs, _words(elem, elem.text),
+                        [outside(c) for c in elem if c.tag not in ("resources", "import-options")])
             return self.res.canon(elem)
 
         self.extras["events, library clips and other projects"] = [outside(root)]
@@ -671,8 +767,23 @@ def _same_media(a: _Item, b: _Item) -> bool:
     return a.kind == b.kind and (a.key == b.key or bool(a.uid) and a.uid == b.uid)
 
 
+def _ranges(a: _Item, b: _Item) -> tuple:
+    """What each plays, on one clock: the file's, or, under one and the same
+    speed map, the clip's own. There a held frame still has a length."""
+    if a.points and a.points == b.points:
+        return (a.start, a.start + a.length), (b.start, b.start + b.length)
+    return (a.file_in, a.file_out), (b.file_in, b.file_out)
+
+
 def _overlap(a: _Item, b: _Item) -> Fraction:
-    return min(a.file_out, b.file_out) - max(a.file_in, b.file_in)
+    (in_a, out_a), (in_b, out_b) = _ranges(a, b)
+    return min(out_a, out_b) - max(in_a, in_b)
+
+
+def _shares(a: _Item, b: _Item) -> bool:
+    """Some frame of the file is in both; a held frame is one point of it."""
+    shared = _overlap(a, b)
+    return shared > 0 or shared == 0 and any(lo == hi for lo, hi in _ranges(a, b))
 
 
 class _Pairs:
@@ -707,6 +818,12 @@ class _Pairs:
     def _join(self, x: _Item, y: _Item) -> None:
         self.pairs.append((x, y))
         self.other[id(x)], self.other[id(y)] = y, x
+        if x.readings and x.points == y.points and x.origin == y.origin:
+            # One map means one thing. Where a length made only one of the two
+            # look like a map from zero, both are read that way.
+            from_zero = any((i.src_in, i.src_out) != i.readings[0] for i in (x, y))
+            for i in (x, y):
+                i.src_in, i.src_out = i.readings[from_zero]
 
     def _sweep(self) -> None:
         self.free_a = [i for i in self.free_a if id(i) not in self.other]
@@ -779,12 +896,13 @@ class _Pairs:
                 return None
             return (same_lane, told, placed, x.name == y.name, x.length == y.length, Fraction(0))
         shared = _overlap(x, y)
-        same_in, same_out = x.file_in == y.file_in, x.file_out == y.file_out
-        if shared <= 0 and not (here and x.length == y.length and x.name == y.name):
+        (in_x, out_x), (in_y, out_y) = _ranges(x, y)
+        same_in, same_out, shares = in_x == in_y, out_x == out_y, _shares(x, y)
+        if not shares and not (here and x.name == y.name and (x.length == y.length or x.points != y.points)):
             return None
-        if not here and not (same_in or same_out or 2 * shared >= min(x.file_out - x.file_in, y.file_out - y.file_in)):
+        if not here and not (same_in or same_out or 2 * shared >= min(out_x - in_x, out_y - in_y)):
             return None
-        return (same_lane, same_in, same_out, shared > 0, x.name == y.name, shared)
+        return (same_lane, same_in, same_out, shares, x.name == y.name, shared)
 
     @staticmethod
     def _renamed_media(x: _Item, y: _Item, here: bool):
@@ -884,9 +1002,29 @@ def _match_markers(pairs: _Pairs) -> tuple[list, list, list]:
         return id(mate) if mate is not None else None
 
     def place(m, side):
-        return m.host and (m.host.key, m.file_start)
+        return m.host and m.host.timed and (m.host.key, m.file_start)
 
-    def take(key, moved):
+    def survives(m):
+        return m.host is None or id(m.host) in other
+
+    def bladed(x, y):
+        """The marker kept its frame, and its clip no longer covers it: a
+        blade or a trim gave the frame to the piece the marker is on now."""
+        kept, new = (x, y) if survives(x) else (y, x)
+        if not survives(kept) or survives(new):
+            return False
+        mate = other[id(kept.host)]
+        return not mate.start <= kept.start - kept.host.origin + mate.origin < mate.start + mate.length
+
+    def stayed(x, y):
+        """The same clip, or the timeline itself."""
+        return x.host is y.host is None or x.host is not None and other.get(id(x.host)) is y.host
+
+    def gone_over(x, y):
+        """Taken from one clip to another, both of them in both cuts."""
+        return survives(x) and survives(y)
+
+    def take(key, fits=None):
         nonlocal left
         sides = [defaultdict(list), defaultdict(list)]
         for n in (0, 1):
@@ -896,18 +1034,27 @@ def _match_markers(pairs: _Pairs) -> tuple[list, list, list]:
                     sides[n][k].append(m)
         used = set()
         for k, mine in sides[0].items():
-            for x, y in zip(mine, sides[1].get(k, [])):
-                shifted = moved and not (x.at == y.at or _marker_carried(x, y, other))
+            theirs = list(sides[1].get(k, []))
+            for x in mine:
+                y = next((y for y in theirs if fits is None or fits(x, y)), None)
+                if y is None:
+                    continue
+                theirs.remove(y)
+                if stayed(x, y):
+                    shifted = fits is not None and x.at != y.at and not _marker_carried(x, y, other)
+                else:
+                    shifted = gone_over(x, y)
                 joined.append((x, y, shifted))
                 used |= {id(x), id(y)}
         left = tuple([m for m in side if id(m) not in used] for side in left)
 
-    take(lambda m, s: (host_of(m, s), m.name, m.start, m.rest), False)
-    take(lambda m, s: (host_of(m, s), m.name, m.start), False)
-    take(lambda m, s: (place(m, s), m.name), False)
-    take(lambda m, s: (m.name, m.at), False)
-    take(lambda m, s: (host_of(m, s), m.name), True)
-    take(lambda m, s: (m.name or None,), True)
+    take(lambda m, s: (host_of(m, s), m.name, m.start, m.rest))
+    take(lambda m, s: (host_of(m, s), m.name, m.start))
+    take(lambda m, s: (place(m, s) or None, m.name), bladed)
+    take(lambda m, s: (place(m, s) or None, m.name), gone_over)
+    take(lambda m, s: (m.name, m.at), gone_over)
+    take(lambda m, s: (host_of(m, s), m.name), stayed)
+    take(lambda m, s: (m.name or None,), gone_over)
     return joined, left[0], left[1]
 
 
@@ -997,7 +1144,7 @@ def _lane(e) -> int:
 def _matched_by(x: _Item, y: _Item) -> str:
     if x.uid and x.uid == y.uid:
         return "id"
-    if x.source and x.source == y.source and _overlap(x, y) > 0:
+    if x.source and x.source == y.source and _shares(x, y):
         return "source+in"
     return "name"
 
@@ -1016,8 +1163,8 @@ def _trim_edge(x: _Item, y: _Item, frame: Fraction) -> Optional[str]:
         # plays may end up to a frame's worth of source away.
         fastest = max([abs(s) for s in (x.speed, y.speed) if isinstance(s, Fraction)] + [Fraction(1)])
         slack = frame * fastest
-    start = abs(x.file_in - y.file_in) > slack
-    end = abs(x.file_out - y.file_out) > slack
+    (in_x, out_x), (in_y, out_y) = _ranges(x, y)
+    start, end = abs(in_x - in_y) > slack, abs(out_x - out_y) > slack
     if not start and not end and x.speed == y.speed and x.length != y.length:
         end = True
     return "both" if start and end else "start" if start else "end" if end else None
@@ -1061,19 +1208,25 @@ def _find_changes(a: _Cut, b: _Cut) -> tuple[list[_Change], list[str], int]:
             add("enabled" if y.enabled else "disabled")
         if (x.text or "") != (y.text or ""):
             add("title_changed", text=(x.text or "", y.text or ""), what="text")
-        elif x.name != y.name:
+        if x.name != y.name:
             add("title_changed", text=(x.name, y.name), what="name")
-        for label in set(x.rest) | set(y.rest):
-            if x.rest.get(label) != y.rest.get(label) and not (label == "media details" and (
-                    not same or x.source != y.source)) and not (
-                    label == "timeMap" and x.mapped != y.mapped) and not (
-                    label == "speed point settings" and x.speed != y.speed):
-                unjudged[_CHILD_LABELS.get(label, label)].add(min(x.name, y.name))
+        # What a sentence above has already said is not said again here.
+        said = {"media details": not same or x.source != y.source, "audition off": x.enabled != y.enabled,
+                "text runs": (x.text or "") != (y.text or "") or x.rest.get("text") != y.rest.get("text")}
+        differ = {label for label in set(x.rest) | set(y.rest)
+                  if x.rest.get(label) != y.rest.get(label) and not said.get(label)}
+        if x.speed == y.speed and x.mapped != y.mapped:
+            differ.add("timeMap")  # a map at normal speed is not no map
+        if x.interps and y.interps and x.interps != y.interps and all(isinstance(i.speed, Fraction) for i in p):
+            differ.add("speed point settings")
+        for label in differ:
+            unjudged[_CHILD_LABELS.get(label, label)].add(min(x.name, y.name))
 
     markers, gone, new = _match_markers(pairs)
     for x, y, shifted in markers:
         if shifted:
-            changes.append(_Change("marker_moved", x, y, text=(x.name, y.name)))
+            over = x.host is not y.host and (x.host is None or pairs.other.get(id(x.host)) is not y.host)
+            changes.append(_Change("marker_moved", x, y, text=(x.name, y.name), over=over))
         if x.rest != y.rest:
             unjudged["marker notes, types and lengths"].add(x.name)
     for side, kind, items in ((gone, "removed", a.items), (new, "added", b.items)):
@@ -1125,10 +1278,15 @@ def _q(name: str) -> str:
     return f'"{_plain(name)}"'
 
 
-def _clock(seconds: Fraction, frame: Fraction) -> str:
-    frames = abs(seconds) // frame
-    sign = "-" if seconds < 0 else ""
-    return sign + Timecode(frames=int(frames), frame_rate=1 / frame).to_smpte()
+def _clock(seconds: Fraction, clock: tuple[Fraction, bool]) -> str:
+    """Timecode on a (one frame, drop-frame) clock; exact seconds for what is
+    shorter than a frame, which timecode would show as nothing."""
+    frame, drop = clock
+    if 0 < abs(seconds) < frame:
+        return format_exact_seconds(seconds)
+    rate = 1 / frame
+    label = smpte_label(int(abs(seconds) // frame), rate, drop and drop_per_minute(rate) > 0)
+    return ("-" if seconds < 0 else "") + label
 
 
 def _where(lane: int) -> str:
@@ -1148,13 +1306,14 @@ class _Words:
     def __init__(self, a: _Cut, b: _Cut):
         self.a, self.b = a, b
 
-    def two(self, x: Fraction, y: Fraction) -> tuple[str, str]:
+    def two(self, x: Fraction, y: Fraction, clocks: Optional[tuple] = None) -> tuple[str, str]:
         """Both as timecode; exact seconds when timecode cannot tell them apart."""
-        shown = _clock(x, self.a.frame), _clock(y, self.b.frame)
+        a, b = clocks or (self.a.clock, self.b.clock)
+        shown = _clock(x, a), _clock(y, b)
         return shown if shown[0] != shown[1] or x == y else (format_exact_seconds(x), format_exact_seconds(y))
 
     def one(self, c: _Change, value: Callable) -> str:
-        return _clock(value(c.b if c.b is not None else c.a), (self.b if c.b is not None else self.a).frame)
+        return _clock(value(c.b if c.b is not None else c.a), (self.b if c.b is not None else self.a).clock)
 
     def say(self, c: _Change) -> str:
         return getattr(self, "_" + c.kind)(c)
@@ -1174,18 +1333,20 @@ class _Words:
     def _moved(self, c):
         x, y = c.a, c.b
         if x.lane != y.lane:
-            t0, t1 = _clock(x.at, self.a.frame), _clock(y.at, self.b.frame)
+            t0, t1 = _clock(x.at, self.a.clock), _clock(y.at, self.b.clock)
             return f"{_q(y.name)} moved from {_where(x.lane)} at {t0} to {_where(y.lane)} at {t1}."
         if x.at == y.at:
             return (f"{_q(y.name)} moved on {_where(y.lane)} from place {x.index + 1} to place {y.index + 1}, "
-                    f"still at {_clock(y.at, self.b.frame)}.")
+                    f"still at {_clock(y.at, self.b.clock)}.")
         t0, t1 = self.two(x.at, y.at)
         return f"{_q(y.name)} moved on {_where(y.lane)} from {t0} to {t1}."
 
     def _trimmed(self, c):
         x, y = c.a, c.b
         if x.length == y.length and x.speed == y.speed:
-            t0, t1 = self.two(x.src_in, y.src_in)
+            if x.src_in == y.src_in:
+                return f"{_q(y.name)} was slipped inside a held frame: same length, same picture."
+            t0, t1 = self.two(x.src_in, y.src_in, (x.clock, y.clock))
             return f"{_q(y.name)} was slipped: same length, source in-point {t0} to {t1}."
         t0, t1 = self.two(x.length, y.length)
         edge = {"start": "the start", "end": "the end", "both": "both ends"}[c.edge]
@@ -1221,7 +1382,11 @@ class _Words:
     def _title_changed(self, c):
         was, now = c.facts["text"]
         if c.facts["what"] == "name":
+            if _q(was) == _q(now):
+                return f"{_q(was)} was renamed; only the spaces or line breaks in its name differ."
             return f"{_q(was)} was renamed to {_q(now)}."
+        if _q(was) == _q(now):
+            return f"The text of {_q(c.b.name)} changed only in its spaces or line breaks: {_q(now)}."
         return f"The text of {_q(c.b.name)} changed from {_q(was)} to {_q(now)}."
 
     def _marker_host(self, m: _Marker, cut: _Cut) -> str:
@@ -1234,7 +1399,12 @@ class _Words:
         return f"Marker {_q(c.a.name)} was removed from {self._marker_host(c.a, self.a)} at {self.one(c, _at)}."
 
     def _marker_moved(self, c):
-        t0, t1 = self.two(c.a.at, c.b.at)
+        x, y = c.a, c.b
+        t0, t1 = self.two(x.at, y.at)
+        if c.facts["over"]:
+            was, now = self._marker_host(x, self.a), self._marker_host(y, self.b)
+            when = (f"from {was} to {now}, still at {t1}" if x.at == y.at else f"from {was} at {t0} to {now} at {t1}")
+            return f"Marker {_q(y.name)} moved {when}."
         return f"Marker {_q(c.b.name)} on {self._marker_host(c.b, self.b)} moved from {t0} to {t1}."
 
     @staticmethod
@@ -1323,6 +1493,8 @@ def _summary(changes: list[_Change], not_compared: list[str], slid: int) -> str:
         return "no change: the two cuts are identical"
     gaps = Counter(c.kind for c in changes if getattr(c.b or c.a, "kind", "") == "gap")
     counts = Counter(c.kind for c in changes)
+    renamed = sum(c.facts.get("what") == "name" for c in changes)
+    counts["title_changed"] -= renamed
     parts = []
     for kind in KINDS:
         if kind == "format":
@@ -1334,6 +1506,8 @@ def _summary(changes: list[_Change], not_compared: list[str], slid: int) -> str:
             parts.append(f"{plural(counts[kind] - gap, word)} {verb}")
         if gap:
             parts.append(f"{plural(gap, 'gap')} {verb}")
+        if kind == "title_changed" and renamed:
+            parts.append(f"{plural(renamed, 'clip')} renamed")
     return f"{plural(len(changes), 'change')}: {', '.join(parts)}{only_slid}{left_out}"
 
 

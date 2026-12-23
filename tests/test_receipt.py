@@ -9,7 +9,9 @@ from __future__ import annotations
 import html
 import json
 import os
+import random
 import re
+import shutil
 import time
 from html.parser import HTMLParser
 from pathlib import Path
@@ -139,6 +141,144 @@ async def test_everything_undone_is_said(cut):
     await text("organize", "undo", filepath=cut)
     changed = section(await text("organize", "receipt", filepath=cut), "Changed")
     assert "Every version this run wrote was undone" in changed
+
+
+# -- every undo call, carried out ----------------------------------------------
+
+def snapshot(folder: Path) -> dict:
+    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def restore(folder: Path, was: dict):
+    shutil.rmtree(folder)
+    folder.mkdir()
+    for name, data in was.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+
+
+async def carry_out(cut: Path) -> int:
+    """Make the printed undo calls for real, each from the same state, and
+    hold what is gone against what the page said would go."""
+    page = await text("organize", "receipt", filepath=cut)
+    ledger = Path(os.environ["FCP_MCP_JOURNAL"])
+    was, books = snapshot(cut.parent), snapshot(ledger)
+    outputs = {int(r[0]): r[1] for r in re.findall(r"^\| (\d+) \|(?:[^|]*\|){3} `([^`]*)` \|", section(page, "Done"), re.M)}
+    lines = re.findall(r"^- Step (\d+), (.*)$", section(page, "Undo"), re.M)
+    made = 0
+    for step, said in lines:
+        call = re.search(r"`organize (\{.*\}\})`", said)
+        if not call:
+            continue
+        also = re.search(r"Also takes back steps? ([\d, and]+)\.", said)
+        steps = [int(step)] + ([int(n) for n in re.findall(r"\d+", also.group(1))] if also else [])
+        args = json.loads(call.group(1))
+        assert Path(args["args"]["filepath"]).exists()
+        reply = (await server.call_tool("organize", args))[0].text
+        gone = sorted(str(p) for p in set(was) - set(snapshot(cut.parent)))
+        assert gone == sorted(outputs[n] for n in steps), f"{said}\n{reply}"
+        assert f"Undid {len(steps)} operation" in reply
+        restore(cut.parent, was)
+        restore(ledger, books)
+        made += 1
+    return made
+
+
+async def test_the_same_file_written_twice_belongs_to_the_later_step(cut):
+    """The same name, the same bytes: a count of 2 would move one file."""
+    await delete(cut, "cut_v2.fcpxml")
+    await delete(cut, "cut_v2.fcpxml")
+    page = await text("organize", "receipt", filepath=cut)
+    assert section(page, "Done").count("written over by step 2") == 1
+    assert re.findall(r'"n": (\d+)', page) == ["1"] and await carry_out(cut) == 1
+
+
+async def test_content_that_comes_back_is_still_the_later_steps(cut):
+    await delete(cut, "cut_v2.fcpxml")
+    await delete(cut, "cut_v2.fcpxml", "Four")
+    await delete(cut, "cut_v2.fcpxml")
+    done = section(await text("organize", "receipt", filepath=cut), "Done")
+    assert (done.count("written over by step 2"), done.count("written over by step 3"), done.count("as written")) == (1, 1, 1)
+    assert await carry_out(cut) == 1
+
+
+async def test_a_missing_later_file_is_not_said_to_be_taken_back(cut):
+    await delete(cut, "a.fcpxml")
+    b = await delete(cut, "b.fcpxml", "Four")
+    await delete(cut, "c.fcpxml", "One")
+    b.unlink()
+    undo = section(await text("organize", "receipt", filepath=cut), "Undo")
+    assert "Also takes back step 3." in undo and await carry_out(cut) == 2
+
+
+async def test_an_overwritten_file_does_not_block_the_steps_before_it(cut):
+    await delete(cut, "a.fcpxml")
+    await delete(cut, "b.fcpxml", "Four")
+    await delete(cut, "b.fcpxml", "One")
+    assert await carry_out(cut) == 2
+
+
+async def test_rows_that_read_the_same_are_still_two_rows(cut):
+    await delete(cut, "a.fcpxml")
+    await delete(cut, "b.fcpxml", "Four")
+    ledger = journal._ledger_file(str(cut))
+    first, second = ledger.read_text().splitlines()
+    ledger.write_text("\n".join((first, first, second)) + "\n")
+    page = await text("organize", "receipt", filepath=cut)
+    assert steps(page) == 3 and await carry_out(cut) == 2
+
+
+async def test_a_row_appended_while_the_page_is_made_does_not_break_it(cut, monkeypatch):
+    await delete(cut, "a.fcpxml")
+    real, reads = journal.records, []
+
+    def records(path, limit=None):
+        rows = real(path, limit)
+        reads.append(1)
+        journal.record({**rows[-1], "action": f"late {len(reads)}"})
+        return rows
+    monkeypatch.setattr(journal, "records", records)
+    facts = receipt.build(str(cut), check=lambda p: {"verdict": "", "issues": []})
+    assert [s["what"] for s in facts["steps"]] == ["edit delete_clips"]
+
+
+async def test_an_undo_call_names_a_file_it_does_not_move(cut):
+    v2 = await delete(cut, "cut_v2.fcpxml")
+    v3 = await delete(v2, "cut_v3.fcpxml", "Four")
+    cut.unlink()  # every file left is one that some undo moves
+    calls = [json.loads(c)["args"] for c in re.findall(r"`organize (\{.*?\}\})`", await text("organize", "receipt", filepath=v3))]
+    assert calls[1] == {"filepath": str(v2), "n": 1} and calls[0]["n"] == 2
+    assert await carry_out(v3) == 2
+
+
+async def test_more_steps_back_than_one_undo_takes(cut):
+    v2 = await delete(cut, "cut_v2.fcpxml")
+    row = journal.records(str(cut))[0]
+    for n in range(50):
+        path = cut.parent / f"n{n}.fcpxml"
+        path.write_bytes(v2.read_bytes())
+        journal.record({**row, "ts": time.time(), "output": {"path": str(path), "sha256": journal.file_hash(str(path))}})
+    page = await text("organize", "receipt", filepath=cut)
+    assert "More than 50 operations back" in page and '"n": 51' not in page and '"n": 50' in page
+
+
+@pytest.mark.parametrize("seed", range(12))
+async def test_every_printed_undo_does_what_the_page_says(cut, seed):
+    """Random runs over a few names, with files written over, undone, lost and
+    edited by hand in between."""
+    rng = random.Random(seed)
+    for _ in range(7):
+        there = [cut] + [p for p in sorted(cut.parent.glob("v*.fcpxml"))]
+        act = rng.random()
+        if act < 0.65:
+            await delete(cut, f"v{rng.randint(1, 4)}.fcpxml", rng.choice(["One", "Two", "Four"]))
+        elif act < 0.8:
+            await text("organize", "undo", filepath=cut)
+        elif len(there) > 1:
+            lost = rng.choice(there[1:])
+            lost.unlink() if act < 0.9 else lost.write_text(lost.read_text() + "<!-- by hand -->")
+    if journal.records(str(cut)):
+        await carry_out(cut)
 
 
 # -- what a run is -------------------------------------------------------------

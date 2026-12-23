@@ -107,22 +107,59 @@ def _state(rows: list[dict], at: int, first: int) -> tuple[str, str]:
         return "note", f"moved to {row.get('moved_to')}"
     approval = row.get("action") == "approve"
     path, sha = _end(row, "input" if approval else "output")
+    now = journal.file_hash(path)
+    if approval and now is not None and now == sha:
+        return "ok", "still as approved"
+    # The first thing that happened to the file afterwards is what became of
+    # it. The same bytes written again are still another step's file.
     for n, later in enumerate(rows[at + 1:], at + 1):
-        if not approval and later.get("action") == "undo" and _end(later, "output") == (path, sha):
+        if later.get("action") == "approve" or _end(later, "output")[0] != path:
+            continue
+        if later.get("action") != "undo":
+            return "over", f"written over by step {n - first + 1}"
+        if not approval and _end(later, "output")[1] == sha:
             gone = "" if journal.file_hash(later.get("moved_to")) == sha else ", and the copy it set aside is gone"
             return "undone", f"undone by step {n - first + 1}{gone}"
-    now = journal.file_hash(path)
     if now is not None and now == sha:
-        return "ok", "still as approved" if approval else "as written"
-    for n in range(at + 1, len(rows)):
-        if rows[n].get("action") not in ("undo", "approve") and _end(rows[n], "output")[0] == path:
-            return "over", f"written over by step {n - first + 1}"
+        return "ok", "as written"
     if now is None:
         return "missing", "missing"
     return "changed", "changed since it was approved" if approval else "changed after this step, outside the journal"
 
 
-def _undo_help(rows: list[dict], at: int, first: int, state: str, anchor: str, order: list[int]) -> tuple[str, str]:
+def _dry_undo(rows: list[dict], order: list[int], n: int) -> tuple[list[int], Optional[int]]:
+    """(the rows whose files ``undo`` with *n* would move, the row it would
+    refuse at): ``journal.undo`` on the disk as it is now, moving nothing."""
+    moved: list[int] = []
+    gone: set = set()
+    for i in order[:n]:
+        path, sha = _end(rows[i], "output")
+        now = None if path in gone else journal.file_hash(path)
+        if now is None:
+            continue
+        if now != sha:
+            return moved, i
+        moved.append(i)
+        gone.add(path)
+    return moved, None
+
+
+def _anchor(filepath: str, rows: list[dict], order: list[int], moved: list[int]) -> str:
+    """The file an undo call names. Any file of the folder finds the ledger,
+    but one that is gone is refused; so one that no undo moves, or at least
+    not this one, or else one that is there when the call is made."""
+    folder = journal.project_key(filepath)
+    ends = [filepath] + [_end(r, side)[0] for r in rows for side in ("input", "output")]
+    here = [p for p in dict.fromkeys(ends) if p and p.endswith(_CUTS) and Path(p).exists()
+            and journal.project_key(p) == folder]
+    for taken in (order, moved, ()):
+        paths = {_end(rows[i], "output")[0] for i in taken}
+        if found := next((p for p in here if p not in paths), None):
+            return found
+    return filepath
+
+
+def _undo_help(rows: list[dict], at: int, first: int, state: str, filepath: str, order: list[int]) -> tuple[str, str]:
     """(words, call): how to take step *at* back with ``organize undo``."""
     row = rows[at]
     if row.get("action") == "undo":
@@ -135,17 +172,27 @@ def _undo_help(rows: list[dict], at: int, first: int, state: str, anchor: str, o
         return "Already undone.", ""
     if state == "missing":
         return "The file is missing, so there is nothing to move.", ""
-    if state in ("changed", "over"):
+    if state == "over":
+        return "A later step wrote over its file, so there is nothing left of this step to move.", ""
+    if state == "changed":
         return "Its file is not the one this step wrote, so undo will refuse to move it.", ""
     if at not in order:
         return "Undo does not reach it, because a file with this name was undone before. Move it by hand.", ""
     n = order.index(at) + 1
-    blocking = next((i for i in order[:n - 1] if _state(rows, i, first)[0] in ("changed", "over")), None)
+    if n > journal.MAX_UNDO:
+        return f"More than {plural(journal.MAX_UNDO, 'operation')} back, which is as far as one undo goes.", ""
+    moved, blocking = _dry_undo(rows, order, n)
     if blocking is not None:
         name = Path(_end(rows[blocking], "output")[0]).name
         return f"Undo works backwards and will refuse at {name}, a later file that is no longer as it was written.", ""
-    also = f"Also takes back the {plural(n - 1, 'operation')} after it." if n > 1 else "Takes back this step alone."
-    return also, "organize " + json.dumps({"action": "undo", "args": {"filepath": anchor, "n": n}}, ensure_ascii=False)
+    also = [str(i - first + 1) for i in reversed(moved) if i != at]
+    if also:
+        listed = " and ".join(filter(None, (", ".join(also[:-1]), also[-1])))
+        words = f"Also takes back {'step' if len(also) == 1 else 'steps'} {listed}."
+    else:
+        words = "Takes back this step alone."
+    args = {"filepath": _anchor(filepath, rows, order, moved), "n": n}
+    return words, "organize " + json.dumps({"action": "undo", "args": args}, ensure_ascii=False)
 
 
 def _comparisons(rows: list[dict], first: int, states: dict[int, str]) -> list[dict]:
@@ -202,18 +249,13 @@ def build(
     first = pick_run(rows, gap_minutes, since)
     if first >= len(rows):
         return None
-    known = {json.dumps(r, sort_keys=True): i for i, r in enumerate(rows)}
-    order = [known[json.dumps(r, sort_keys=True)] for r in journal.undoable(filepath)]
-    # The undo calls name a file that undo will not move: any file of the
-    # folder finds the ledger, but one that is gone is refused.
-    movable = {_end(rows[i], "output")[0] for i in order}
-    named = [filepath] + [_end(r, "input")[0] for r in rows]
-    anchor = next((p for p in named if p and p not in movable and p.endswith(_CUTS) and Path(p).exists()), filepath)
+    place = {id(r): i for i, r in enumerate(rows)}
+    order = [place[id(r)] for r in journal.undoable(rows)]
     steps, states = [], {}
     for i in range(first, len(rows)):
         row = rows[i]
         states[i], words = _state(rows, i, first)
-        help_words, call = _undo_help(rows, i, first, states[i], anchor, order)
+        help_words, call = _undo_help(rows, i, first, states[i], filepath, order)
         said = f"{row.get('tool', '')} {row.get('action', '')}".strip()
         steps.append({
             "n": i - first + 1, "when": _when(row.get("ts", 0)), "what": said,

@@ -220,9 +220,13 @@ def _json_safe(value: Any) -> Any:
 
 # -- undo ---------------------------------------------------------------------
 
-def undoable(path: str) -> list[dict]:
-    """The write operations ``undo`` would take back, the next one first."""
-    rows = records(path)
+MAX_UNDO = 50  # operations one undo call may name
+
+
+def undoable(rows: list[dict]) -> list[dict]:
+    """Of a folder's *rows*, the write operations ``undo`` would take back, the
+    next one first. The rows come from the caller, so that a page built on one
+    reading of the ledger cannot meet a row appended since."""
     already = {(r.get("output") or {}).get("path") for r in rows if r.get("action") == "undo"}
     return [
         r for r in reversed(rows)
@@ -242,7 +246,7 @@ def undo(path: str, n: int = 1) -> list[dict]:
     if d is None:
         return []
     moved = []
-    for row in undoable(path)[:n]:
+    for row in undoable(records(path))[:n]:
         out = row["output"]["path"]
         current = file_hash(out)
         if current is None:

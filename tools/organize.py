@@ -142,8 +142,8 @@ async def handle_undo(args: dict) -> list:
     if not journal.enabled():
         return text_result(_JOURNAL_OFF)
     n = int(args.get("n", 1))
-    if not (1 <= n <= 50):
-        raise ValueError("n must be between 1 and 50")
+    if not (1 <= n <= journal.MAX_UNDO):
+        raise ValueError(f"n must be between 1 and {journal.MAX_UNDO}")
     moved = journal.undo(filepath, n)
     if not moved:
         return text_result("Nothing to undo.")
@@ -319,6 +319,6 @@ DESCRIPTION = (
     "video_role); each writes a _organized copy. history lists every recorded "
     "operation for the file's folder (limit); undo (n) moves the outputs of the "
     "last n writes into the journal's undone/ folder — it never deletes and refuses "
-    "when a file changed since it was written. approve marks a cut the user approved; "
-    "receipt (request, write) is one page about the last run."
+    "when a file changed since it was written. approve marks an approved cut; "
+    "receipt (request, write): one page on the last run."
 )
