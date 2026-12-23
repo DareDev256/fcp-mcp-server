@@ -353,6 +353,20 @@ async def test_srt_never_mixes_two_formats_of_one_language(cached):
     assert srt.count("-->") == 4 and "OTHER" not in srt
 
 
+@pytest.mark.parametrize("role, args", [
+    ("CEA-608?captionFormat=CEA608.en", {"format": "cea608"}),
+    ("Captions", {}),
+])
+async def test_captions_in_a_role_this_server_does_not_write_are_exported(cached, role, args):
+    written = await _generate(cached)
+    tree = ET.parse(written)
+    for caption in tree.iter("caption"):
+        caption.set("role", role)
+    tree.write(written, encoding="utf-8")
+    await _call("captions_to_srt", written, **args)
+    assert written.with_suffix(".srt").read_text(encoding="utf-8").count("-->") == 4
+
+
 async def test_disabled_captions_neither_block_nor_count(cached):
     written = await _generate(cached)
     await _call("transcript_to_captions", written, language="fr")
@@ -364,6 +378,7 @@ async def test_disabled_captions_neither_block_nor_count(cached):
     tree.write(both, encoding="utf-8")
     await _call("captions_to_srt", both)
     assert both.with_suffix(".srt").read_text(encoding="utf-8").count("-->") == 4
+    assert "Wrote 4 captions" in await _call("transcript_to_captions", both, language="fr")
 
 
 async def test_a_clip_too_short_for_its_speech_is_skipped_not_fatal(cached):
