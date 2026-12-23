@@ -212,7 +212,7 @@ async def test_handler_push(project_file, monkeypatch):
     assert "Sent to Final Cut Pro" in text
     assert "NOT VERIFIED" in text  # the handler never claims an unseen import
     assert "_import" in text  # options copy, original untouched
-    assert "Export XML" in text  # read-back asymmetry stated
+    assert "watch.fetch_open_project" in text  # read-back asymmetry stated
 
 
 async def test_handler_list_not_running(monkeypatch):

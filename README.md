@@ -16,7 +16,7 @@ Python 3.10+ · Final Cut Pro for Mac 10.4 to 12.4 ([compatibility](#compatibili
 claude mcp add fcpxml -e FCP_PROJECTS_DIR=~/Movies -- uvx fcp-mcp-server
 ```
 
-Then `File → Export XML…` in Final Cut Pro, and ask Claude to work on the file.
+Then open your project in Final Cut Pro and ask Claude to fetch it and work on it. (`File → Export XML…` by hand works too.)
 
 If it saves you an edit, a star on GitHub is how the next editor finds it.
 

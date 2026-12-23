@@ -184,8 +184,13 @@ titles, pan, EQ and audio effects. Since v0.32.0 the proxy is 1280x720 by
 default and every preview picture is labelled and returned inline (see
 [Proof you can read](PREVIEW.md#proof-you-can-read-v0320)).
 
-#### v0.17.0 — Watch — 4 group actions
-`watch_start` · `watch_status` · `watch_stop` · `watch_pull`
+#### Watch — 6 group actions
+`fetch_open_project` · `fetch_project` · `watch_start` · `watch_status` · `watch_stop` · `watch_pull`
+
+`fetch_open_project` takes `directory` and `project` (refuse unless this is the open one).
+`fetch_project` takes `library`, `project`, `event` and `directory`; with one library open in Final Cut,
+`library` can be left out. Without `directory` both save in `FCP_WATCH_DIR`, then `FCP_PROJECTS_DIR`,
+then `~/Movies/Fetched from Final Cut`. See [how they work](HOW-IT-WORKS.md).
 
 #### v0.18.0 — Index — 3 group actions
 `index_status` · `index_build` · `index_clear`

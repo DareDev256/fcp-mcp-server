@@ -6,9 +6,9 @@ Answers for fcp-mcp-server, checked 2026-12-03.
 
 Apple ships no Claude connection or MCP server for Final Cut Pro; the
 [release notes](https://support.apple.com/en-us/102825) through 13.0 list none.
-This project works on Final Cut Pro's XML: you use `File > Export XML…`, ask for
-the job, and import the new file. `push_to_fcp` can send a file back into a
-running Final Cut Pro. It cannot read your open timeline by itself.
+This project works on Final Cut Pro's XML. Ask it to fetch your open project
+(`fetch_open_project` presses `File > Export XML…` for you, or do that by hand), ask for
+the job, and `push_to_fcp` sends the new file back into the running Final Cut Pro.
 
 ## Does it work with Final Cut Pro 13.0?
 
