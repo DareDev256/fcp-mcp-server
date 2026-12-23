@@ -10,7 +10,8 @@ import pytest
 import server
 import tools
 
-ADVERTISED = {"organize_keywords", "organize_rate", "organize_roles", "history", "undo", "organize_auto"}
+ADVERTISED = {"organize_keywords", "organize_rate", "organize_roles", "history", "undo", "organize_auto",
+              "approve", "receipt"}
 
 
 @pytest.fixture

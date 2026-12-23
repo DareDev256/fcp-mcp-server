@@ -150,6 +150,10 @@ Available presets: `9:16` (vertical), `1:1` (square), `4:5` (portrait feed), `4:
 
 Returns structured diff: clips added, removed, moved, or trimmed. Marker changes, transition changes, and format changes are all tracked. Useful for revision logs and client communication.
 
+**Since the client approved it:** when they say yes, `organize:approve` records that version (path and sha256, no file changes). Later, `diagnose:changes_since` on any newer cut lists what changed since then, one plain sentence per change, and names what it saw but did not judge. Pass `baseline` to compare with any other FCPXML, and `format: "json"` for the `fcp-changes/1` document.
+
+**For the record:** `organize:receipt` makes one page about the last stretch of work: asked, done, changed, checks, and how to undo each step. `write: true` saves it as an HTML file beside the project.
+
 ---
 
 ## Silence Cleanup

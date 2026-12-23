@@ -125,6 +125,39 @@ def reviewed(path: str) -> Optional[dict]:
     return None
 
 
+# -- approvals ----------------------------------------------------------------
+# An approval is a row without an output: the path and hash a person said yes
+# to. It is not a review (the gate still wants a rendered preview) and there is
+# nothing of it to undo.
+
+def approve(path: str, note: str = "") -> dict:
+    """Record that the cut at *path*, as it is now, was approved."""
+    args = {"filepath": path, **({"note": note} if note else {})}
+    entry = {"tool": "organize", "action": "approve", "args": args,
+             "input": {"path": path, "sha256": file_hash(path)}, "output": None}
+    record(entry)
+    return entry
+
+
+def last_approval(path: str) -> Optional[dict]:
+    """The approval *path* should be held against, or ``None``.
+
+    The latest approval of a version this file was made from (or of the file
+    itself), followed back through the ledger by content hash. A file with no
+    recorded past, such as a fresh export from Final Cut, takes the latest
+    approval in its folder: the folder is the project.
+    """
+    rows = records(path)
+    past = {file_hash(path)}
+    for row in reversed(rows):
+        if row.get("action") != "undo" and (row.get("output") or {}).get("sha256") in past:
+            past.add((row.get("input") or {}).get("sha256"))
+    past.discard(None)
+    approvals = [r for r in reversed(rows) if r.get("action") == "approve"]
+    own = (r for r in approvals if (r.get("input") or {}).get("sha256") in past)
+    return next(own, approvals[0] if approvals else None)
+
+
 # -- request ledger -----------------------------------------------------------
 # One ledger per tool call. Handlers do not know it exists: the seam is
 # _validate_output_path, which notes every path it approves, and finish()
@@ -187,6 +220,17 @@ def _json_safe(value: Any) -> Any:
 
 # -- undo ---------------------------------------------------------------------
 
+def undoable(path: str) -> list[dict]:
+    """The write operations ``undo`` would take back, the next one first."""
+    rows = records(path)
+    already = {(r.get("output") or {}).get("path") for r in rows if r.get("action") == "undo"}
+    return [
+        r for r in reversed(rows)
+        if r.get("action") not in ("undo", "preview_render")
+        and (r.get("output") or {}).get("path") not in already | {None}
+    ]
+
+
 def undo(path: str, n: int = 1) -> list[dict]:
     """Park the outputs of the last *n* write operations. Never deletes.
 
@@ -197,15 +241,8 @@ def undo(path: str, n: int = 1) -> list[dict]:
     d = journal_dir()
     if d is None:
         return []
-    rows = records(path)
-    already = {(r.get("output") or {}).get("path") for r in rows if r.get("action") == "undo"}
-    targets = [
-        r for r in reversed(rows)
-        if r.get("action") not in ("undo", "preview_render")
-        and (r.get("output") or {}).get("path") not in already
-    ][:n]
     moved = []
-    for row in targets:
+    for row in undoable(path)[:n]:
         out = row["output"]["path"]
         current = file_hash(out)
         if current is None:

@@ -1,6 +1,6 @@
 ---
 name: qc-and-deliver
-description: Quality-check a Final Cut timeline, fix what is broken, then export it. Use when the user says "check this timeline", "any gaps or flash frames", "export for Resolve", "give me an EDL", "send it to the colorist", "export stems", or "deliver it".
+description: Quality-check a Final Cut timeline, fix what is broken, then export it. Use when the user says "check this timeline", "any gaps or flash frames", "export for Resolve", "give me an EDL", "send it to the colorist", "export stems", "what changed since I approved it", or "deliver it".
 ---
 
 # QC and deliver
@@ -20,6 +20,7 @@ Every call is `<tool>` with `{"action": "...", "args": {...}}`. Pass the latest 
    - `edit` `{"action": "fix_flash_frames", "args": {"filepath": "...", "threshold_frames": 2, "output_path": "..."}}`
    Re-run validate_timeline on the NEW file. A fix that was not re-validated is unproven.
 4. Review gate. `preview` `{"action": "preview_render", "args": {"filepath": "~/Movies/cut/final_fixed.fcpxml"}}`. The six gated deliver actions (export_csv, export_edl, export_fcp7_xml, export_resolve_xml, export_role_stems, push_to_fcp) refuse unless the journal holds a preview_render whose input sha256 equals the file as it is now. Edit the file again and the old render stops counting; render again. On clients that support elicitation the server instead asks the user in a dialog when no matching render exists. Do not pass `confirm_unreviewed=true` to skip the review or the dialog; that is the user's decision, and the export is then stamped UNREVIEWED.
+   If the user approved an earlier version, show what is different before it leaves: `diagnose` `{"action": "changes_since", "args": {"filepath": "~/Movies/cut/final_fixed.fcpxml"}}`. The baseline is the version recorded by `organize` `approve`, or pass `baseline` with a path. Read out `not_compared` too: those things differ and were not judged. It refuses when the approved file was saved over; do not swap in another file without telling the user.
 5. Export what the user asked for:
    - Resolve: `deliver` `{"action": "export_resolve_xml", "args": {"filepath": "...", "flatten_compounds": true, "output_path": "~/Movies/cut/final_resolve.fcpxml"}}`
    - Premiere / FCP7: `{"action": "export_fcp7_xml", "args": {"filepath": "...", "output_path": "..."}}`

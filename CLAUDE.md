@@ -76,6 +76,18 @@ fcpxml/journal.py   — Append-only operation ledger under ~/.fcp-mcp/journal/
                       _review_gate in server.py reads it: six deliver actions
                       refuse without a preview_render matching the current hash
                       (confirm_unreviewed=true overrides, and is stamped).
+fcpxml/changes.py   — `diagnose changes_since`: the fcp-changes/1 document, a
+                      contract other programs read (never rename a key). Reads the
+                      XML itself, exact Fractions. Judged in one canonical
+                      direction and flipped, so swapping A and B is the mirror
+                      image. A clip that only slid is counted, not listed.
+                      Whatever differs and is not judged goes in not_compared:
+                      tests/test_changes.py mutates every attribute of a rich
+                      file and fails on silence. The baseline is the approved
+                      version (journal.approve: path + sha256, no output row).
+fcpxml/receipt.py   — `organize receipt`: one page per run from the journal, every
+                      output re-hashed as it is made. Its HTML is not journaled:
+                      a row for it would shift the undo counts it prints.
 fcpxml/find.py      — PURE ranking over transcript words and metadata ranges;
                       every Hit names its tier and a why. tools/find.py is the
                       router: tier 3 (vision) only when asked, when the query

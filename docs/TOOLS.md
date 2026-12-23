@@ -115,7 +115,7 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 `fix_flash_frames` · `rapid_trim` · `fill_gaps`
 
 #### Comparison · Reformat · Silence
-`diff_timelines` · `reformat_timeline` · `detect_silence_candidates` · `remove_silence_candidates`
+`diff_timelines` · `changes_since` · `reformat_timeline` · `detect_silence_candidates` · `remove_silence_candidates`
 
 #### NLE Export — 2 tools
 `export_resolve_xml` (DaVinci Resolve FCPXML v1.9) · `export_fcp7_xml` (Premiere Pro / Resolve / Avid XMEML v5)
@@ -194,7 +194,7 @@ default and every preview picture is labelled and returned inline (see
 `detect_scenes` · `scenes_to_markers` · `scenes_split`
 
 #### v0.19.0 — Organize — 6 group actions
-`organize_keywords` (add / remove / replace over a selection by glob name, keyword or role) · `organize_rate` (favorite / rejected / clear) · `organize_roles` · `organize_auto` (proposes keywords from cached captions and transcripts; never transcribes; `apply=true` writes) · `history` (the operation ledger as a table with ages) · `undo` (moves the last N recorded outputs to `<journal>/undone/` — never deletes, refuses on hash mismatch)
+`organize_keywords` (add / remove / replace over a selection by glob name, keyword or role) · `organize_rate` (favorite / rejected / clear) · `organize_roles` · `organize_auto` (proposes keywords from cached captions and transcripts; never transcribes; `apply=true` writes) · `history` (the operation ledger as a table with ages) · `undo` (moves the last N recorded outputs to `<journal>/undone/` — never deletes, refuses on hash mismatch) · `approve` (records that the user approved a cut as it is now: path and sha256, no file changes) · `receipt` (one page about the last run: asked, done, changed, checks, undo; `write=true` saves it as HTML beside the project)
 
 #### v0.19.0 — Find — 4 group actions
 `find_shots` (tiered router — transcript, metadata, vision — with the tier and a `why` on every hit; at most 20 live captions per call) · `find_index` (warm transcripts, scenes and opt-in captions for every source, reporting each as done / skipped / unavailable) · `find_to_timeline` (assemble the hits into a `_found` selects reel under the diversity constraint) · `find_footage` (v0.40.0: a drive under /Volumes or a folder in your home folder, its video and photos by shoot day, newest first; read only; refuses private folders such as Library or .ssh; stops at `FCP_MAX_FOOTAGE_VISITS` names or 25 s and says so; files in iCloud are listed, not probed)
