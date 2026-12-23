@@ -88,6 +88,16 @@ async def test_the_undo_shown_for_each_step_is_what_undo_does(cut):
     assert "`cut.fcpxml` to `cut_v2.fcpxml`" in section(page, "Changed")
 
 
+async def test_a_step_undo_cannot_reach_is_not_given_an_undo_call(cut):
+    """``undo`` goes by path: a name it set aside once is not undone again."""
+    await delete(cut, "cut_v2.fcpxml")
+    await text("organize", "undo", filepath=cut)
+    v2 = await delete(cut, "cut_v2.fcpxml")
+    undo = section(await text("organize", "receipt", filepath=cut), "Undo")
+    assert "Undo does not reach it" in undo and '"n"' not in undo
+    assert "Nothing to undo" in await text("organize", "undo", filepath=cut) and v2.exists()
+
+
 async def test_missing_and_changed_outputs_are_shown_as_such(cut):
     v2 = await delete(cut, "cut_v2.fcpxml")
     v3 = await delete(cut, "cut_v3.fcpxml", "Four")

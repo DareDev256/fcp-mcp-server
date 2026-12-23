@@ -16,6 +16,7 @@ import random
 import re
 import xml.etree.ElementTree as ET
 from fractions import Fraction
+from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 import pytest
@@ -446,7 +447,7 @@ def test_the_same_bytes_are_identical(tmp_path):
 
 @pytest.mark.parametrize("name", ["sample", "music-video"])
 def test_the_example_files_are_identical_to_themselves(name):
-    path = f"examples/{name}.fcpxml"
+    path = str(Path(__file__).parent.parent / "examples" / f"{name}.fcpxml")
     assert changes.compare(path, path)["identical"] is True
 
 
