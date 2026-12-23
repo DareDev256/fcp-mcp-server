@@ -46,7 +46,7 @@ What shipped, release by release, and what is still open. Moved out of the READM
 - [x] **Media clock** — every authored asset and clip on its file's own timecode clock (`tmcd`), so an iPhone ProRes or camera clip no longer imports empty; `validate_timeline` checks it; `insert_clip` / `add_connected_clip` bring any file in by `src` (#45) — *v0.33.0*
 - [x] **MXF and broadcast WAV on their own clock, pushes that do not wait on a permission prompt** — checked in Final Cut 12.4: an MXF timecode and a BWF time reference are the file's clock (written at 0s they import empty); `push_to_fcp` falls back to `open` and verifies on disk; one uid per media file so a cut can be pushed again and again into one library — *v0.35.0*
 - [x] **The person answers, long work runs in the background, workflows ship with the server** — MCP elicitation on the review, money and library gates; MCP tasks for sixteen long actions; six skills served over MCP (`/fcp:rough-cut` and the rest); verified in an interactive Claude Code 2.1.331 session — *v0.36.0*
-- [ ] **Read the open timeline back** — an Accessibility-driven `File > Export XML` so the round trip needs no click from you
+- [x] **Read the open timeline back**: `watch.fetch_open_project` presses `File > Export XML` for you
 - [ ] **Shot embeddings** — tier-3 ranking is lexical over captions until embeddings land
 - [ ] **Live bridges** — SpliceKit / CommandPost are detected since v0.17.0; the adapters that would drive them are not written
 - [ ] Audio sync detection
