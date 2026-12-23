@@ -20,10 +20,12 @@ It reads what Final Cut has SAVED. An edit made a moment ago can be missing;
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 import subprocess
 import tempfile
+import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime
@@ -36,6 +38,10 @@ from .fcp_fetch import free_path
 from .safe_xml import safe_parse, serialize_xml
 
 EXPORT_SECONDS = 180
+# Folders of media and renders inside a library: large, and no database in them.
+_NO_DATABASES = {"Original Media", "Transcoded Media", "Render Files", "Analysis Files", "Motion Templates.localized"}
+# The DTD's IDREF attributes: the only ones that point at a resource.
+_REFERENCES = ("ref", "format", "dataLocator", "tracking", "projectRef")
 
 
 class LibraryReadError(RuntimeError):
@@ -58,9 +64,13 @@ def tool_path() -> Optional[Path]:
 
 def copy_databases(library: Path, dest: Path) -> int:
     """Copy *library*'s databases, and nothing else, into *dest*; return how many."""
+    found = [library / "Settings.plist"]
+    for folder, inside, files in os.walk(library):
+        inside[:] = [name for name in inside if name not in _NO_DATABASES]
+        found += [Path(folder) / name for name in files if name.startswith("CurrentVersion.")]
     copied = 0
-    for source in sorted(library.rglob("CurrentVersion.*")) + [library / "Settings.plist"]:
-        if source.is_symlink() or not source.is_file() or source.name.endswith(("-wal", "-shm", "-journal")):
+    for source in sorted(found):
+        if not source.is_file() or source.name.endswith(("-wal", "-shm", "-journal")):
             continue
         target = dest / source.relative_to(library)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -68,6 +78,14 @@ def copy_databases(library: Path, dest: Path) -> int:
             is_database = handle.read(16) == b"SQLite format 3\x00"
         if not is_database:
             shutil.copyfile(source, target)
+            continue
+        log = source.with_name(source.name + "-wal")
+        if log.is_file():
+            # Reading through a write-ahead log makes SQLite write beside the
+            # original, so the pair is copied and opened over there instead.
+            shutil.copyfile(source, target)
+            shutil.copyfile(log, target.with_name(target.name + "-wal"))
+            copied += 1
             continue
         # mode=ro: never creates, never writes, never takes a write lock.
         origin = sqlite3.connect(f"file:{quote(str(source))}?mode=ro", uri=True, timeout=10)
@@ -88,8 +106,9 @@ def _real_media(src: str, copy: Path, library: Path) -> str:
     parts = urlsplit(src)
     if parts.scheme != "file":
         return src
-    path = Path(unquote(parts.path))
+    path = Path(unicodedata.normalize("NFC", unquote(parts.path)))
     for root in (copy, copy.resolve()):
+        root = Path(unicodedata.normalize("NFC", str(root)))
         if path.is_relative_to(root):
             real = library / path.relative_to(root)
             if real.is_symlink():
@@ -117,7 +136,8 @@ def choose(projects: List[LibraryProject], name: Optional[str], event: Optional[
         raise LibraryReadError("That library holds no projects.")
     if not found:
         raise LibraryReadError(f"No project matches. That library holds:\n{listing}")
-    raise LibraryReadError(f"More than one project matches. Pass project, and event if the name repeats:\n{listing}")
+    raise LibraryReadError(f"More than one project matches. Pass project, and event if the name repeats "
+                           f"(two with one name in one event: rename one in Final Cut):\n{listing}")
 
 
 def _keep_only(root: ET.Element, keep: ET.Element) -> None:
@@ -140,7 +160,7 @@ def _keep_only(root: ET.Element, keep: ET.Element) -> None:
     queue = [keep]
     while queue:
         for element in queue.pop().iter():
-            for value in element.attrib.values():
+            for value in map(element.get, _REFERENCES):
                 if value in by_id and value not in used:
                     used.add(value)
                     queue.append(by_id[value])
@@ -184,12 +204,23 @@ def export_project(library: str, folder: Path, project: Optional[str] = None, ev
         _keep_only(root, chosen.element)
         for element in root.iter():
             for key in ("src", "location"):
-                if element.get(key):
-                    element.set(key, _real_media(element.get(key), copy, source))
+                written = element.get(key)
+                if not written:
+                    continue
+                element.set(key, _real_media(written, copy, source))
+                if element.get(key) != written:
+                    # A bookmark made for the copy would lead back to it.
+                    for bookmark in element.findall("bookmark"):
+                        element.remove(bookmark)
         serialize_xml(root, str(document), "<!DOCTYPE fcpxml>")
         folder.mkdir(parents=True, exist_ok=True)
-        output = free_path(folder, chosen.name, now or datetime.now().astimezone())
-        # mkdir refuses an existing folder, so nothing can be overwritten.
-        output.mkdir()
+        now = now or datetime.now().astimezone()
+        while True:
+            output = free_path(folder, chosen.name, now)
+            try:
+                output.mkdir()  # refuses an existing folder, so nothing can be overwritten
+                break
+            except FileExistsError:
+                continue  # made by someone else since the name was picked
         shutil.copytree(exported, output, dirs_exist_ok=True)
     return chosen, output

@@ -163,7 +163,10 @@ async def handle_fetch_project(args: dict):
     except RuntimeError:
         return text_result("Not fetched: pass library=/path/to/Your.fcpbundle (Final Cut Pro is closed, or has "
                            "more than one library open).")
-    library = tools.server_module()._validate_directory(os.path.expanduser(library))
+    srv = tools.server_module()
+    # A library open in Final Cut is the editor's own choice; one named in the call stays inside the allowed folders.
+    library = srv._validate_directory(os.path.expanduser(library),
+                                      allowed_roots=srv.LIST_ROOTS or None if args.get("library") else None)
     try:
         got, target = await asyncio.to_thread(fcp_library.export_project, library, folder,
                                               args.get("project") or None, args.get("event") or None, now)

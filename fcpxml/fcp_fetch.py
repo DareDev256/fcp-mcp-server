@@ -12,9 +12,10 @@ harm:
 - Controls are found by AppKit's identifiers ("save-panel", "OKButton"), and
   the menu item by Final Cut's own title in each language it ships, so it does
   not depend on the Mac being in English.
-- Two keystrokes only, Go to Folder and Return, and each one is sent only
-  after reading that Final Cut is still in front. Everything else is set
-  through Accessibility.
+- Two keystrokes only, Go to Folder and Return. The script that sends one first
+  reads that Final Cut is in front and that its panel (for Return, the folder
+  sheet holding the exact path) is open, so neither can land in the timeline
+  or in another app. Everything else is set through Accessibility.
 - It saves under a name that does not exist yet and never presses Replace.
 - What was saved is read back: one project and nothing else, or it is refused.
   Export XML follows the selection, so a clip selected in the browser would
@@ -32,7 +33,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -52,9 +55,11 @@ EXPORT_TITLES = (
 GO_TO_TITLES = ("Go To", "Gehe zu", "Ir a", "Aller à", "Vai a", "移動", "이동", "Ir Para", "前往")
 TIMELINE_TITLES = ("Timeline", "Línea de tiempo", "タイムライン", "타임라인", "Linha do tempo", "时间线", "時間列")
 
-PANEL_SECONDS = 10
+PANEL_SECONDS = 30
 SAVE_SECONDS = 180
 _FIELD, _RECORD = "\x1f", "\x1e"
+_GONE = "\x1egone"
+_ONE_AT_A_TIME = threading.Lock()
 
 # A direct child of an <event>, or of the document, that is footage and not a project.
 _CLIP_TAGS = {"asset-clip", "clip", "ref-clip", "sync-clip", "mc-clip", "audition", "title", "video", "audio"}
@@ -143,7 +148,9 @@ class Desktop:
                                "or a library that is still opening, then try again.") from None
         if proc.returncode != 0:
             err = (proc.stderr or "").strip()
-            if any(code in err for code in ("-25211", "-1743", "assistive")):
+            if "-1743" in err:
+                raise FetchRefusedError(permission_message("Automation", "turn on System Events under"))
+            if "-25211" in err or "assistive" in err:
                 raise FetchRefusedError(permission_message())
             raise RuntimeError(err or "AppleScript failed")
         return proc.stdout.rstrip("\n")
@@ -161,9 +168,10 @@ class Desktop:
         return self._run('tell application "System Events" to return UI elements enabled') == "true"
 
     def front(self) -> int:
-        """The process id of the app in front."""
-        return int(self._run('tell application "System Events" to return unix id of '
-                             "(first process whose frontmost is true)"))
+        """The process id of the app in front, 0 when nothing is."""
+        said = self._run('try\ntell application "System Events" to return unix id of '
+                         "(first process whose frontmost is true)\nend try\nreturn 0")
+        return int(said) if said.isdigit() else 0
 
     def is_front(self) -> bool:
         return self._in_app("return frontmost") == "true"
@@ -202,17 +210,29 @@ class Desktop:
                          'return "yes"') == "yes"
 
     def _panel(self, body: str) -> str:
-        return self._run(f"set p to my savePanel({_quote(self.app)})\n"
-                         'if p is missing value then return "gone"\n'
+        """Run *body* with ``p`` set to the open save panel."""
+        said = self._run(f"set p to my savePanel({_quote(self.app)})\n"
+                         f'if p is missing value then return "{_GONE}"\n'
                          f'tell application "System Events"\n{body}\nend tell')
+        if said == _GONE:
+            raise FetchRefusedError("The Export XML panel was closed, so nothing was saved. Try again.")
+        return said
+
+    def _in_folder_sheet(self, body: str) -> str:
+        """Run *body* with ``s`` set to the panel's Go to Folder sheet, or return "no"."""
+        return self._panel(f'repeat with s in sheets of p\nif my ident(s) is "GoToWindow" then\n{body}\n'
+                           'end if\nend repeat\nreturn "no"')
+
+    def _front_guard(self, keys: str) -> str:
+        return (f"tell process {_quote(self.app)}\nif not frontmost then return \"behind\"\n{keys}\nend tell\n"
+                'return "sent"')
 
     def panel_name(self) -> str:
         """The name Final Cut suggests: the project's own, for a project."""
         return self._panel('return value of my within(p, "saveAsNameTextField")')
 
     def folder_sheet_open(self) -> bool:
-        return self._panel('repeat with s in sheets of p\nif my ident(s) is "GoToWindow" then return "yes"\n'
-                           'end repeat\nreturn "no"') == "yes"
+        return self._in_folder_sheet('return "yes"') == "yes"
 
     # -- acting ----------------------------------------------------------------
 
@@ -230,25 +250,35 @@ class Desktop:
         return self._in_app(
             "repeat with b in menu bar items of menu bar 1\n"
             "repeat with i in menu items of menu 1 of b\n"
-            f"if (name of i as text) is in {_titles(GO_TO_TITLES)} then\n"
+            f"if (name of i as text) is in {_titles(GO_TO_TITLES)} and (count of menus of i) > 0 then\n"
             "repeat with t in menu items of menu 1 of i\n"
             f"if (name of t as text) is in {_titles(TIMELINE_TITLES)} then\n"
             'if not (enabled of t) then return "no"\nclick t\nreturn "yes"\nend if\n'
             'end repeat\nend if\nend repeat\nend repeat\nreturn "no"') == "yes"
 
-    def press_export(self) -> None:
-        self._menu('click i\nreturn "clicked"')
+    def press_export(self) -> bool:
+        return self._menu('click i\nreturn "clicked"') == "clicked"
 
-    def open_folder_sheet(self) -> None:
-        self._in_app('if frontmost then keystroke "g" using {command down, shift down}')
+    def open_folder_sheet(self) -> bool:
+        """Shift-Cmd-G in the open save panel. False when another app is in front."""
+        return self._panel(self._front_guard('keystroke "g" using {command down, shift down}')) == "sent"
 
     def set_folder(self, folder: str) -> None:
-        self._panel('repeat with s in sheets of p\nif my ident(s) is "GoToWindow" then\n'
-                    f'set value of my within(s, "PathTextField") to {_quote(folder)}\n'
-                    'end if\nend repeat\nreturn "ok"')
+        self._in_folder_sheet(f'set value of my within(s, "PathTextField") to {_quote(folder)}\nreturn "ok"')
 
-    def press_return(self) -> None:
-        self._in_app("if frontmost then key code 36")
+    def press_return(self, folder: str) -> bool:
+        """Return in the folder sheet, only while it is open and holds *folder*."""
+        return self._in_folder_sheet(
+            f'if (value of my within(s, "PathTextField")) is not {_quote(folder)} then return "no"\n'
+            + self._front_guard("key code 36")) == "sent"
+
+    def shown_name(self, folder: Path) -> str:
+        """The folder's name as macOS shows it: ~/Movies is "Filme" in German."""
+        proc = subprocess.run(
+            ["osascript", "-l", "JavaScript", "-e", "function run(a) { ObjC.import('Foundation'); "
+             "return $.NSFileManager.defaultManager.displayNameAtPath(a[0]).js }", str(folder)],
+            capture_output=True, text=True, timeout=20)
+        return proc.stdout.rstrip("\n")
 
     def set_name(self, name: str) -> str:
         """Set the file name and return what the field then holds."""
@@ -263,9 +293,8 @@ class Desktop:
 
     def cancel(self) -> None:
         """Close the folder sheet if it is open, then the save panel."""
-        self._panel('repeat with s in sheets of p\nif my ident(s) is "GoToWindow" then '
-                    'click my within(s, "CloseButton")\nend repeat\ndelay 0.4\n'
-                    'click my within(p, "CancelButton")\nreturn "ok"')
+        _quietly(lambda: self._in_folder_sheet('click my within(s, "CloseButton")\ndelay 0.4\nreturn "ok"'))
+        self._panel('click my within(p, "CancelButton")\nreturn "ok"')
 
 
 def host_app() -> str:
@@ -290,10 +319,10 @@ def host_app() -> str:
     return name
 
 
-def permission_message() -> str:
+def permission_message(pane: str = "Accessibility", switch_on: str = "switch on") -> str:
     app = host_app() or "the app you run this server from"
     return ("macOS does not let this server press Final Cut's menus yet. Open System Settings > Privacy & Security > "
-            f"Accessibility and switch on {app}, then try again. Nothing was changed.")
+            f"{pane} and {switch_on} {app}, then try again. Nothing was changed.")
 
 
 def _refuse_if_dialog(windows: List[Window], in_front: bool) -> None:
@@ -312,7 +341,9 @@ def _refuse_if_dialog(windows: List[Window], in_front: bool) -> None:
 def free_path(folder: Path, project: str, now: datetime) -> Path:
     """``<project> <date> <time>.fcpxmld`` in *folder*, under a name nothing there has."""
     stem = re.sub(r"[/:\\\x00-\x1f]", "-", project).strip(" .") or "Untitled"
-    stem = f"{stem[:120]} {now:%Y-%m-%d %H.%M.%S}"
+    # A file name holds 255 bytes, and one character can take four.
+    stem = stem.encode("utf-8")[:200].decode("utf-8", "ignore").strip()
+    stem = f"{stem} {now:%Y-%m-%d %H.%M.%S}"
     path, count = folder / f"{stem}.fcpxmld", 2
     while path.exists() or path.with_suffix(".fcpxml").exists():
         path, count = folder / f"{stem} {count}.fcpxmld", count + 1
@@ -321,9 +352,7 @@ def free_path(folder: Path, project: str, now: datetime) -> Path:
 
 def read_back(path: Path) -> tuple:
     """(project name, FCPXML version) of an export that is one project and nothing else."""
-    from .safe_xml import safe_parse
-
-    root = safe_parse(str(path / "Info.fcpxml" if path.is_dir() else path)).getroot()
+    root = _document(path)
     projects = list(root.iter("project"))
     holders = [root] + list(root.iter("event"))
     clips = [child for holder in holders for child in holder if child.tag in _CLIP_TAGS]
@@ -361,8 +390,16 @@ def fetch(folder: Path, project: Optional[str] = None, desktop: Optional[Desktop
     *project*, when given, must be the open project's name. Raises
     :class:`FetchRefusedError`; whatever it opened by then has been closed again.
     """
-    mac = desktop or Desktop()
-    now = now or datetime.now().astimezone()
+    if not _ONE_AT_A_TIME.acquire(blocking=False):
+        raise FetchRefusedError("Another fetch is using Final Cut Pro right now. Wait for it to finish.")
+    try:
+        return _fetch(folder, project, desktop or Desktop(), sleep, now or datetime.now().astimezone())
+    finally:
+        _ONE_AT_A_TIME.release()
+
+
+def _fetch(folder: Path, project: Optional[str], mac: Desktop, sleep: Callable[[float], None],
+           now: datetime) -> Fetched:
     if not mac.running():
         raise FetchRefusedError("Final Cut Pro is not running. Open your project there first; this never starts it.")
     if not mac.allowed():
@@ -384,7 +421,8 @@ def fetch(folder: Path, project: Optional[str] = None, desktop: Optional[Desktop
             why = "is greyed out" if state == "disabled" else "was not found in the menus"
             raise FetchRefusedError(f"File > Export XML {why}. Open the project in the timeline first.")
         pressed = True
-        mac.press_export()
+        if not mac.press_export():
+            raise FetchRefusedError("File > Export XML was not found in the menus. Try again.")
         if not _wait(mac.panel_open, PANEL_SECONDS, sleep):
             raise FetchRefusedError("Final Cut Pro did not show its Export XML panel.")
         suggested = mac.panel_name()
@@ -397,11 +435,11 @@ def fetch(folder: Path, project: Optional[str] = None, desktop: Optional[Desktop
         if mac.set_name(target.stem) != target.stem:
             raise FetchRefusedError("The Export XML panel did not take the file name.")
         mac.press_save()
-        saved = _wait_for_file(mac, target, sleep)
         pressed = False
+        saved = _wait_for_file(mac, target, sleep)
     finally:
-        if pressed and mac.panel_open():
-            mac.cancel()
+        if pressed:
+            _quietly(lambda: _close_panel(mac, sleep))
         if before:
             _quietly(lambda: mac.give_back(before))
     try:
@@ -416,36 +454,63 @@ def fetch(folder: Path, project: Optional[str] = None, desktop: Optional[Desktop
     return Fetched(str(saved), name, now, version)
 
 
+def _close_panel(mac: Desktop, sleep: Callable[[float], None]) -> None:
+    """Close the save panel, also one that opens late or needs asking twice."""
+    for _ in range(3):
+        if not _wait(mac.panel_open, 2, sleep):
+            return
+        _quietly(mac.cancel)
+        if _wait(lambda: not mac.panel_open(), 2, sleep):
+            return
+
+
 def _go_to_folder(mac: Desktop, folder: Path, sleep: Callable[[float], None]) -> None:
-    if not mac.is_front():
-        raise FetchRefusedError("Another app came to the front, so the export was cancelled. Try again.")
-    mac.open_folder_sheet()
+    behind = "Another app came to the front, so the export was cancelled. Try again."
+    if not mac.open_folder_sheet():
+        raise FetchRefusedError(behind)
     if not _wait(mac.folder_sheet_open, 5, sleep):
         raise FetchRefusedError("The Export XML panel did not open Go to Folder.")
     mac.set_folder(str(folder))
     sleep(0.7)
-    if not mac.is_front():
-        raise FetchRefusedError("Another app came to the front, so the export was cancelled. Try again.")
-    mac.press_return()
+    if not mac.press_return(str(folder)):
+        raise FetchRefusedError(behind if not mac.is_front() else
+                                "The Export XML panel did not take the folder, so nothing was saved.")
     if not _wait(lambda: not mac.folder_sheet_open(), 5, sleep):
         raise FetchRefusedError(f"Final Cut could not go to {folder}.")
-    if mac.panel_folder() != folder.name:
+    if mac.panel_folder() not in (folder.name, mac.shown_name(folder)):
         raise FetchRefusedError(f"The Export XML panel did not switch to {folder}.")
 
 
 def _wait_for_file(mac: Desktop, target: Path, sleep: Callable[[float], None]) -> Path:
-    """The finished export: present, and the same size twice, half a second apart."""
+    """The finished export: it reads as XML and held one size for a second."""
     options = (target, target.with_suffix(".fcpxml"))
-    last = None
+    last, held = None, 0
     for _ in range(int(SAVE_SECONDS / 0.5)):
         for path in options:
             size = _written(path)
-            if size is not None and size == last:
+            if size is None:
+                continue
+            held = held + 1 if size == last else 0
+            last = size
+            if held >= 2 and _reads_as_xml(path):
                 return path
-            if size is not None:
-                last = size
         sleep(0.5)
-    raise FetchRefusedError(f"Final Cut Pro did not finish writing {target.name} in {SAVE_SECONDS} seconds.")
+    raise FetchRefusedError(f"Final Cut Pro did not finish writing {target.name} in {SAVE_SECONDS} seconds. "
+                            "Look for a message in Final Cut Pro.")
+
+
+def _reads_as_xml(path: Path) -> bool:
+    try:
+        _document(path)
+        return True
+    except (ET.ParseError, OSError):
+        return False
+
+
+def _document(path: Path) -> ET.Element:
+    from .safe_xml import safe_parse
+
+    return safe_parse(str(path / "Info.fcpxml" if path.is_dir() else path)).getroot()
 
 
 def _quietly(action: Callable[[], None]) -> None:

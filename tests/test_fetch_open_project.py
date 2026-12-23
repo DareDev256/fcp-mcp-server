@@ -36,13 +36,20 @@ class Mac:
         self.typed, self.fronted, self.saved_to = None, 777, None
         self.state = {"running": True, "allowed": True, "windows": [Window("Final Cut Pro", "AXStandardWindow", False, 0)],
                       "timeline": True, "item": "enabled", "shows_panel": True, "body": PROJECT.format(name="My Cut"),
-                      "steal_at": None, "flat": False, "takes_folder": True}
+                      "steal_at": None, "flat": False, "takes_folder": True, "late": 0,
+                      "gone_at": None, "stuck": 0, "shown": None, "drops_item": False}
         self.state.update(over)
 
     def _do(self, what):
         self.log.append(what)
         if self.state["steal_at"] == what:
             self.fronted = 555
+        if self.state["gone_at"] == what:
+            self.panel = self.sheet = False
+
+    def _need_panel(self):
+        if not self.panel:
+            raise FetchRefusedError("The Export XML panel was closed")
 
     def running(self): return self.state["running"]
     def allowed(self): return self.state["allowed"]
@@ -50,10 +57,25 @@ class Mac:
     def front(self): return self.fronted
     def is_front(self): return self.fronted == 1
     def export_item(self): return self.state["item"]
-    def panel_open(self): return self.panel
-    def panel_name(self): return self.name
-    def folder_sheet_open(self): return self.sheet
-    def panel_folder(self): return self.where
+    def shown_name(self, folder): return self.state["shown"] or folder.name
+
+    def panel_open(self):
+        if self.state["late"] and "export" in self.log:  # a busy library: the panel comes later
+            self.state["late"] -= 1
+            self.panel = self.state["late"] == 0
+        return self.panel
+
+    def panel_name(self):
+        self._need_panel()
+        return self.name
+
+    def folder_sheet_open(self):
+        self._need_panel()
+        return self.sheet
+
+    def panel_folder(self):
+        self._need_panel()
+        return self.where
 
     def bring_forward(self):
         self.fronted = 1
@@ -68,24 +90,33 @@ class Mac:
         return self.state["timeline"]
 
     def press_export(self):
-        self.panel = self.state["shows_panel"]
+        if self.state["drops_item"]:
+            return False
+        self.panel = self.state["shows_panel"] and not self.state["late"]
         self._do("export")
+        return True
 
     def open_folder_sheet(self):
-        assert self.is_front(), "Go to Folder was typed with another app in front"
+        self._need_panel()
+        if not self.is_front():
+            return False
         self.sheet = True
         self._do("folder sheet")
+        return True
 
     def set_folder(self, folder):
         self.typed = Path(folder)
         self._do("folder")
 
-    def press_return(self):
-        assert self.is_front(), "Return was pressed with another app in front"
+    def press_return(self, folder):
+        self._need_panel()
+        if not self.is_front() or not self.sheet or str(self.typed) != folder:
+            return False
         self.sheet = False
         if self.state["takes_folder"]:
-            self.where = self.typed.name
+            self.where = self.shown_name(self.typed)
         self._do("return")
+        return True
 
     def set_name(self, name):
         self.name = name
@@ -104,8 +135,11 @@ class Mac:
         self._do("save")
 
     def cancel(self):
-        self.panel = self.sheet = False
         self._do("cancel")
+        if self.state["stuck"]:
+            self.state["stuck"] -= 1
+            raise RuntimeError("no such button")
+        self.panel = self.sheet = False
 
 
 def _fetch(mac, folder, project=None):
@@ -150,6 +184,11 @@ def test_a_plain_window_that_reads_as_a_dialog_in_the_background_is_not_one(tmp_
     ({"item": "disabled"}, None, "greyed out"),
     ({"item": "missing"}, None, "not found"),
     ({"shows_panel": False}, None, "did not show"),
+    ({"late": 126}, None, "did not show"),  # it opens just after the wait ended
+    ({"drops_item": True}, None, "not found"),
+    ({"stuck": 1, "takes_folder": False}, None, "did not switch"),  # Cancel fails once
+    ({"gone_at": "folder sheet"}, None, "panel was closed"),
+    ({"gone_at": "folder"}, None, "panel was closed"),
     ({}, "Other Cut", 'would export "My Cut", not "Other Cut"'),
     ({"takes_folder": False}, None, "did not switch"),
     ({"steal_at": "export"}, None, "Another app came to the front"),
@@ -184,8 +223,65 @@ def test_an_existing_file_is_never_reused(tmp_path):
     assert (Path(first.path) / "Info.fcpxml").read_bytes() == before
 
 
-def test_a_project_name_cannot_leave_the_folder(tmp_path):
-    assert fcp_fetch.free_path(tmp_path, "../../etc/x:y", NOW).parent == tmp_path
+@pytest.mark.parametrize("name", ["../../etc/x:y", "あ" * 200, "🎬" * 200, "...", ""])
+def test_any_project_name_becomes_a_file_in_the_folder(tmp_path, name):
+    path = fcp_fetch.free_path(tmp_path, name, NOW)
+    path.mkdir()
+    assert path.parent == tmp_path and path.is_dir() and path.name.endswith(".fcpxmld")
+
+
+def test_a_folder_macos_shows_under_another_name_is_accepted(tmp_path):
+    assert _fetch(Mac(shown="Filme"), tmp_path).project == "My Cut"
+
+
+def test_a_half_written_export_is_waited_for(tmp_path):
+    class Slow(Mac):
+        def press_save(self):
+            super().press_save()
+            self.document = self.typed / f"{self.name}.fcpxmld" / "Info.fcpxml"
+            self.whole = self.document.read_text()
+            self.document.write_text(self.whole[:200])
+
+    mac, naps = Slow(), []
+
+    def nap(seconds):
+        naps.append(seconds)
+        if hasattr(mac, "whole") and len(naps) > 12:  # long after the size stopped moving
+            mac.document.write_text(mac.whole)
+    assert fetch(tmp_path, None, desktop=mac, sleep=nap, now=NOW).project == "My Cut"
+
+
+def test_two_fetches_never_share_final_cut(tmp_path):
+    class Busy(Mac):
+        def focus_timeline(self):
+            with pytest.raises(FetchRefusedError, match="Another fetch"):
+                _fetch(Mac(), tmp_path)
+            return super().focus_timeline()
+    assert _fetch(Busy(), tmp_path).project == "My Cut"
+    assert _fetch(Mac(), tmp_path).project == "My Cut"  # and it is free again
+
+
+def test_the_two_macos_permissions_are_told_apart(monkeypatch):
+    for code, pane in (("(-1743)", "Automation"), ("(-25211)", "Accessibility")):
+        monkeypatch.setattr(fcp_fetch.subprocess, "run", lambda *a, _c=code, **k: subprocess.CompletedProcess(a, 1, "", _c))
+        with pytest.raises(FetchRefusedError, match=f"Security > {pane}"):
+            fcp_fetch.Desktop()._run("x")
+
+
+def test_no_key_is_sent_without_its_guards(monkeypatch):
+    """The checks and the key are one script: Final Cut in front, its panel
+    open and, for Return, the folder sheet holding the exact path."""
+    sent = []
+    monkeypatch.setattr(fcp_fetch.Desktop, "_run", lambda self, body, timeout=20: sent.append(body) or "sent")
+    mac = fcp_fetch.Desktop()
+    assert mac.open_folder_sheet() and mac.press_return("/a b")
+    for script, key in zip(sent, ("keystroke", "key code 36")):
+        before = script[:script.index(key)]
+        assert "if p is missing value then return" in before and "if not frontmost then return" in before
+    assert '"GoToWindow" then' in sent[1] and 'is not "/a b" then return "no"' in sent[1]
+    monkeypatch.setattr(fcp_fetch.Desktop, "_run", lambda self, body, timeout=20: fcp_fetch._GONE)
+    with pytest.raises(FetchRefusedError, match="panel was closed"):
+        mac.panel_name()
 
 
 def test_text_from_outside_cannot_break_out_of_the_script(monkeypatch):
@@ -204,15 +300,16 @@ def test_every_script_compiles(monkeypatch, tmp_path):
     mac = fcp_fetch.Desktop()
     for call in (mac.allowed, mac.front, mac.is_front, mac.windows, mac.export_item, mac.panel_open, mac.panel_name,
                  mac.folder_sheet_open, mac.bring_forward, mac.focus_timeline, mac.press_export, mac.open_folder_sheet,
-                 mac.press_return, mac.panel_folder, mac.press_save, mac.cancel):
+                 mac.panel_folder, mac.press_save, mac.cancel):
         call()
     mac.give_back(1)
     mac.set_folder('/tmp/a "b"')
+    mac.press_return('/tmp/a "b"')
     mac.set_name("x")
     script = "\n".join(f"on step{i}()\n{body}\nend step{i}" for i, body in enumerate(sent))
     done = subprocess.run(["osacompile", "-o", str(tmp_path / "x.scpt"), "-e", fcp_fetch._HANDLERS + script],
                           capture_output=True, text=True, timeout=60)
-    assert len(sent) == 19 and done.returncode == 0, done.stderr
+    assert len(sent) == 20 and done.returncode == 0, done.stderr
 
 
 # -- the tool ------------------------------------------------------------------
@@ -269,7 +366,8 @@ def library(tmp_path, monkeypatch):
     doc = DOC.format(body='<asset-clip ref="r3" duration="1s"/>' + PROJECT.format(name="One").replace(
         "<gap", '<asset-clip ref="r2" duration="1s"/><asset-clip ref="r3" duration="1s"/><gap')
         + PROJECT.format(name="Two") + '</event><event name="F">' + PROJECT.format(name="Two"))
-    assets = "".join(f'<asset id="{i}" format="r1"><media-rep kind="original-media" src="@@/E/Original%20Media/{f}"/></asset>'
+    assets = "".join(f'<asset id="{i}" name="r4" format="r1"><media-rep kind="original-media" '
+                     f'src="@@/E/Original%20Media/{f}"><bookmark>Q09QWQ==</bookmark></media-rep></asset>'
                      for i, f in (("r2", "in.mov"), ("r3", "link.mov"), ("r4", "unused.mov")))
     (tmp_path / "doc.xml").write_text(doc.replace("</resources>", assets + "</resources>"))
     tool = tmp_path / "fcptool"
@@ -295,10 +393,49 @@ def test_a_saved_project_is_read_and_the_library_is_untouched(library, tool):
     (saved,) = tool.glob("One *.fcpxmld")
     xml = (saved / "Info.fcpxml").read_text()
     assert xml.count("<project") == 1 and 'name="One"' in xml and xml.count("<event") == 1
-    assert "unused.mov" not in xml  # only the media this project uses
+    assert "unused.mov" not in xml  # only the media this project uses, whatever else is called r4
+    assert "bookmark" not in xml  # it would lead back to the copy
     assert f"file://{str(library.resolve()).replace(' ', '%20')}/E/Original%20Media/in.mov" in xml
     assert (tool / "far.mov").resolve().as_uri() in xml  # a linked file reads as the file it links to
     assert "fcp-mcp-library-" not in xml  # nothing points into the copy that is gone
+
+
+def test_a_library_with_a_write_ahead_log_is_read_without_a_trace(library, tool):
+    """SQLite writes a -shm beside a database in that mode, even to read it."""
+    live_db = tool / "live.db"
+    writer = sqlite3.connect(live_db)
+    writer.execute("create table t (x)")
+    writer.execute("pragma journal_mode=wal")
+    writer.execute("insert into t values (42)")
+    writer.commit()  # stays in the -wal while this connection is open: copied now, it is a library after a crash
+    shutil.copy(live_db, library / "E/CurrentVersion.fcpevent")
+    shutil.copy(f"{live_db}-wal", library / "E/CurrentVersion.fcpevent-wal")
+    before = _bytes(library)
+    dest = tool / "copy"
+    assert fcp_library.copy_databases(library, dest) == 3
+    assert _bytes(library) == before
+    assert sqlite3.connect(dest / "E/CurrentVersion.fcpevent").execute("select x from t").fetchall() == [(42,)]
+
+
+def test_media_folders_are_not_walked(library, tool):
+    (library / "E/Render Files").mkdir()
+    (library / "E/Render Files/CurrentVersion.fcpevent").write_bytes(b"x")
+    fcp_library.copy_databases(library, tool / "copy")
+    assert not (tool / "copy/E/Render Files").exists()
+
+
+def test_accents_spelled_two_ways_are_one_path(tmp_path):
+    import unicodedata
+    copy, real = tmp_path / unicodedata.normalize("NFD", "Café"), tmp_path / "Real"
+    src = "file://" + str(tmp_path / unicodedata.normalize("NFC", "Café") / "a.mov").replace("é", "%C3%A9")
+    assert fcp_library._real_media(src, copy, real) == f"file://{real}/a.mov"
+
+
+def test_a_library_outside_the_allowed_folders_is_refused(library, tool, monkeypatch):
+    (tool / "allowed").mkdir()
+    monkeypatch.setattr(server, "LIST_ROOTS", [str(tool / "allowed")])
+    reply = _call("fetch_project", {"library": str(library), "project": "One"})
+    assert "Project: One" not in reply and list((tool / "allowed").iterdir()) == []
 
 
 def test_a_repeated_name_is_never_guessed(library, tool):
