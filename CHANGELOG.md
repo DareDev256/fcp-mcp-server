@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Sound the editor detached or switched off stays that way.** Final Cut marks a clip that plays only its
+  picture or only its sound (`srcEnable`), and most readers ignored it. `preview_render` played detached sound
+  twice (+6 dB, measured) and played cutaways connected as video only. `analyze_timeline` now counts only clips
+  that are heard, `validate_timeline` and `detect_duplicates` no longer call a clip and its own detached sound
+  the same frames used twice, and `detect_media_silence` skips clips that play only their picture.
+- **FCP7 XML keeps the storyline's sound when sound sits on a lane below it.** It was left out, and the reply said
+  so. The storyline now has the first audio track, the lanes below follow, and sound-only clips connected above
+  come last. A voiceover or music file connected above the storyline is written as sound, not as a video clip.
+  Stills, and files that declare no sound, get no audio clip, and the reply names those files. A picture-only clip below the storyline is not written, and is named.
+- **`export_edl` lists sound-only clips in the reply** instead of writing them as picture events.
+
+
 ## [0.43.0] - 2026-12-22
 
 Minor release: three new operations (114 in the same 15 groups), and the FCP7 XML and Resolve exports

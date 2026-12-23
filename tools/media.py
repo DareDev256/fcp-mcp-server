@@ -119,6 +119,10 @@ async def handle_detect_media_silence(arguments: dict) -> Sequence[TextContent]:
         await prog.step(f"silence: {clip.name}")
         if clip_filter and clip.name != clip_filter:
             continue
+        if clip.media is not None and clip.media.src_enable == "video":
+            # Silent in the cut: its file's silence is not the timeline's.
+            skipped.append((clip.name, "plays its picture only"))
+            continue
         media_path = media_src_to_path(clip.media_path or "")
         if not media_path or not Path(media_path).is_file():
             skipped.append((clip.name, "media file missing"))
