@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.46.0] - 2026-12-23
 
 Minor release: no new operations. Cuts made at 23.98, 29.97 and 59.94, and previews and exports of a clip whose
 sound was detached, come out different, because they were wrong. If you are mid-cut, take it before your next one.
@@ -21,6 +21,7 @@ sound was detached, come out different, because they were wrong. If you are mid-
   `IsADirectoryError`. The result is one file (`_fcp7.xml` and `_resolve.fcpxml` by default).
 - **`export_role_stems` leaves out clips that play only their picture**, and `list_roles` counts sound-only connected
   clips under the audio roles.
+
 ## [0.45.0] - 2026-12-23
 
 Minor release: two new operations (116 in the same 15 groups). Safe to take mid-cut: no existing operation
