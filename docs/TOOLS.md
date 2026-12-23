@@ -453,6 +453,22 @@ SRT / VTT / YouTube chapters / plain transcript
 
 ### Why This Matters
 
+#### Learn from a finished cut
+`learn_from_edit` · `save_edit_profile` · `list_edit_profiles` · `delete_edit_profile` (actions of `organize`)
+
+`learn_from_edit` takes `rough` and `finished`, each a path or a list of the same length, and an optional
+`transcript` (a `_transcript.json`) that names what was said in the source you took out. It compares the
+two in source time, so blading or moving a clip is not a change, and reports pauses cut and put back, the
+air kept on each side, source taken out and restored, what plays in a new order, and every clip it could
+not read. When ten or more pause edits can be tested on the audio, it may propose `noise_db`, `min_silence`
+and `padding` for the silence actions, scored on pauses that were not used to choose them. If the rough
+was not cut with the default settings, pass the ones it was cut with, or their `profile`.
+
+It saves nothing. `save_edit_profile` (`name`, any of the three settings, `note`, `replace`) writes a profile;
+`detect_media_silence` and `remove_media_silence` use one only when the call passes `profile`, and the
+reply lists each value and where it came from. `delete_edit_profile` moves the file aside.
+`scripts/benchmark_learn_from_edit.py` measures all of this on simulated editors.
+
 Before v0.6.20, the 4-part SMPTE parser silently dropped frames — `01:00:10:12` became `3610.0s` instead of `3610.5s`. At 24fps, that's up to **~0.96 seconds** of drift per marker. If you imported a subtitle file with SMPTE timecodes, every marker was slightly off. This was subtle enough to pass QC but visible when scrubbing.
 
 ## Environment Variables
@@ -472,6 +488,7 @@ Before v0.6.20, the 4-part SMPTE parser silently dropped frames — `01:00:10:12
 | `FCP_MCP_INDEX` | No | `~/.fcp-mcp/index.db` | Where the analysis cache lives. `off` disables it entirely; every tool still works, it just recomputes. Any other value is a path |
 | `ELEVENLABS_API_KEY` | No | unset | Enables `backend: "elevenlabs"` on the transcript tools. Sent as the `xi-api-key` header and nowhere else; never read unless that backend is requested |
 | `FCP_MCP_JOURNAL` | No | `~/.fcp-mcp/journal/` | Where the operation ledger lives (paths and hashes, never content). `off` disables it — `history`/`undo` then say so and the `deliver` review gate refuses to certify anything |
+| `FCP_MCP_PROFILES` | No | `~/.fcp-mcp/profiles/` | Where the silence settings saved with `save_edit_profile` live, one private file each. `off` disables them. Any other value is a folder |
 | `FCP_MCP_VLM_MODEL` | No | `mlx-community/Qwen2-VL-2B-Instruct-4bit` | Hub id of the MLX vision model `find` captions shots with. Loaded offline only; a missing model is reported with its `hf download` command, never fetched |
 | `FCP_MCP_GEN_MAX_USD` | No | `5` | Per-call ceiling on the estimated cost of a `gen` generation. A quote over it says so; generation refuses. A malformed value raises rather than defaulting |
 | `FAL_KEY` | No | unset | Enables `gen` provider `fal` (Kling 2.5, Wan 2.5). Sent as `Authorization: Key …` to queue.fal.run only; never read unless a `gen` action runs |

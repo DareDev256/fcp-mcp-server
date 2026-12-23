@@ -24,6 +24,7 @@ from typing import Sequence
 
 from mcp.types import TextContent
 
+from fcpxml import edit_profiles as _profiles
 from fcpxml import index as _index
 from fcpxml import progress as _progress
 from fcpxml import transcript_pack as _tpack
@@ -97,14 +98,10 @@ def _beats_cached(media_path: str):
 
 async def handle_detect_media_silence(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
-    noise_db = float(arguments.get("noise_db", -30.0))
-    min_silence = float(arguments.get("min_silence", 0.5))
-    # Same bounds srv.detect_silence() enforces — validated here so a bad request
-    # fails before any media file is opened.
-    if not (-120.0 <= noise_db <= 0.0):
-        raise ValueError(f"noise_db must be between -120 and 0 dB, got {noise_db}")
-    if not (0 < min_silence <= 3600):
-        raise ValueError(f"min_silence must be between 0 and 3600 seconds, got {min_silence}")
+    # Same bounds srv.detect_silence() enforces — checked here so a bad request
+    # fails before any media file is opened. A profile is read only when named.
+    settings, profile_line = _profiles.settings_for(arguments, ("noise_db", "min_silence"))
+    noise_db, min_silence = settings["noise_db"], settings["min_silence"]
 
     _, tl = srv._require_timeline(arguments["filepath"])
     clip_filter = arguments.get("clip_name")
@@ -145,7 +142,7 @@ async def handle_detect_media_silence(arguments: dict) -> Sequence[TextContent]:
 
 ## Summary
 - **Threshold**: {noise_db} dB for >= {min_silence}s
-- **Media Files Probed**: {len(probe_cache)}
+{profile_line}- **Media Files Probed**: {len(probe_cache)}
 - **Silence Spans Found**: {len(findings)} ({srv.format_duration(total_silence)} total)
 """
     if findings:
@@ -168,15 +165,8 @@ async def handle_detect_media_silence(arguments: dict) -> Sequence[TextContent]:
 
 async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
-    noise_db = float(arguments.get("noise_db", -30.0))
-    min_silence = float(arguments.get("min_silence", 0.5))
-    padding = float(arguments.get("padding", 0.05))
-    if not (-120.0 <= noise_db <= 0.0):
-        raise ValueError(f"noise_db must be between -120 and 0 dB, got {noise_db}")
-    if not (0 < min_silence <= 3600):
-        raise ValueError(f"min_silence must be between 0 and 3600 seconds, got {min_silence}")
-    if not (0 <= padding <= 5):
-        raise ValueError(f"padding must be between 0 and 5 seconds, got {padding}")
+    settings, profile_line = _profiles.settings_for(arguments, ("noise_db", "min_silence", "padding"))
+    noise_db, min_silence, padding = settings["noise_db"], settings["min_silence"], settings["padding"]
 
     filepath, output_path, modifier = srv._setup_modifier(arguments, "_silence_removed")
     clip_filter = arguments.get("clip_name")
@@ -232,6 +222,8 @@ async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
 
     if not cuts_made:
         text = "# Media Silence Removal\n\nNo silence found to remove — file unchanged (nothing saved)."
+        if profile_line:
+            text += "\n\n" + profile_line.rstrip()
         if skipped:
             text += "\n\n## Skipped Clips\n" + srv._markdown_table(
                 ["Clip", "Reason"], [[name, reason] for name, reason in skipped]
@@ -244,7 +236,7 @@ async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
 
 ## Summary
 - **Threshold**: {noise_db} dB for >= {min_silence}s, padding {padding}s
-- **Clips Cut**: {len(cuts_made)}
+{profile_line}- **Clips Cut**: {len(cuts_made)}
 - **Total Removed**: {srv.format_duration(total_removed)}
 
 ## Cuts
