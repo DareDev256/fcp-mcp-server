@@ -448,7 +448,7 @@ def _fetch(folder: Path, project: Optional[str], mac: Desktop, sleep: Callable[[
         saved = _wait_for_file(mac, target, sleep)
     except Exception as problem:
         if pressed and not _close_panel(mac, sleep):
-            raise FetchRefusedError(f"{problem} Final Cut's Export XML panel is still open: close it there.") from problem
+            raise FetchRefusedError(f"{problem} Final Cut's Export XML panel may still be open: close it there.") from problem
         raise
     finally:
         if before:

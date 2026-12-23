@@ -10,7 +10,8 @@ with Final Cut closed, no window and no permission. Two measured facts
    copy of the databases alone (``CurrentVersion.*`` and ``Settings.plist``;
    no media, no render files), taken with SQLite's own online backup, which
    reads a consistent state while Final Cut has the file open. A database with
-   a write-ahead log (Final Cut's have none) is copied as files instead.
+   a write-ahead log, or in that mode without one (Final Cut's are not), is
+   copied as files instead.
 2. Media kept inside the library then reads as inside the COPY. Those paths
    are written back to the real library, and a linked file (a symlink under
    ``Original Media``) to what it points at.

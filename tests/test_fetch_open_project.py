@@ -540,7 +540,7 @@ def test_a_panel_that_will_not_close_is_said(tmp_path):
         def cancel(self):
             self._do("cancel")
 
-    with pytest.raises(FetchRefusedError, match=r"not \"Other\".*panel is still open: close it there"):
+    with pytest.raises(FetchRefusedError, match=r"not \"Other\".*panel may still be open: close it there"):
         _fetch(Stuck(), tmp_path, project="Other")
     with pytest.raises(FetchRefusedError) as closed:
         _fetch(Mac(), tmp_path, project="Other")
