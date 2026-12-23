@@ -291,14 +291,11 @@ ACTIONS = {
 
 DESCRIPTION = (
     "Generative fill, quote-then-confirm. gen_quote(provider, seconds, prompt, "
-    "model?) prices a job from a dated table (fal: kling-2.5, wan-2.5; gemini: "
-    "veo-3.1; runway/luma are honest stubs) and returns a quote id. "
-    "gen_fill_gap(filepath, prompt, gap_index|at), gen_broll(filepath, "
+    "model?) prices a job (fal: kling-2.5, wan-2.5; gemini: veo-3.1) and returns "
+    "a quote id. gen_fill_gap(filepath, prompt, gap_index|at), gen_broll(filepath, "
     "clip_name, prompt, seconds=5, at?) and gen_extend_clip(filepath, "
-    "clip_name, seconds=5) REFUSE without quote_id + confirm=true, a matching "
-    "job, a key in the environment (FAL_KEY / GEMINI_API_KEY) and a price under "
-    "FCP_MCP_GEN_MAX_USD (default 5). The result is probed with ffprobe for its "
-    "real fps and length, saved under generated/ next to the project, attached "
-    "as a connected clip with role `generated` and a marker naming prompt and "
-    "provider, DTD-validated and journaled."
+    "clip_name, seconds=5) refuse without quote_id + confirm=true, an API key "
+    "and a price under FCP_MCP_GEN_MAX_USD (default 5). The result is saved "
+    "under generated/ and attached as a connected clip with role `generated` "
+    "and a marker."
 )
