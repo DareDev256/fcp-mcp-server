@@ -329,6 +329,43 @@ async def test_srt_holds_one_language_and_asks_which_when_there_are_two(cached):
     assert both.with_suffix(".srt").read_text(encoding="utf-8").count("-->") == 4
 
 
+async def test_another_caption_format_is_not_a_way_around_the_stacking_guard(cached):
+    written = await _generate(cached)
+    reply = await _call("transcript_to_captions", written, format="SRT")
+    assert "already has 4 captions" in reply
+
+
+async def test_srt_never_mixes_two_formats_of_one_language(cached):
+    written = await _generate(cached)
+    tree = ET.parse(written)
+    for host in tree.findall(".//sequence/spine/asset-clip"):
+        for caption in host.findall("caption"):
+            twin = ET.fromstring(ET.tostring(caption))
+            twin.set("role", "SRT?captionFormat=SRT.EN")
+            for text in twin.iter("text-style"):
+                text.text = "OTHER" if text.text else text.text
+            host.insert(list(host).index(caption), twin)
+    tree.write(written, encoding="utf-8")
+    reply = await _call("captions_to_srt", written, language="en")
+    assert "more than one set" in reply and "SRT en" in reply and "iTT en" in reply
+    await _call("captions_to_srt", written, language="EN", format="iTT")
+    srt = written.with_suffix(".srt").read_text(encoding="utf-8")
+    assert srt.count("-->") == 4 and "OTHER" not in srt
+
+
+async def test_disabled_captions_neither_block_nor_count(cached):
+    written = await _generate(cached)
+    await _call("transcript_to_captions", written, language="fr")
+    both = written.with_name("cut_captions_captions.fcpxml")
+    tree = ET.parse(both)
+    for caption in tree.iter("caption"):
+        if caption.get("role").endswith(".fr"):
+            caption.set("enabled", "0")
+    tree.write(both, encoding="utf-8")
+    await _call("captions_to_srt", both)
+    assert both.with_suffix(".srt").read_text(encoding="utf-8").count("-->") == 4
+
+
 async def test_a_clip_too_short_for_its_speech_is_skipped_not_fatal(cached):
     _edit(cached, lambda clips: clips[1].set("duration", "3/4s"))
     reply = await _call("transcript_to_captions", cached)

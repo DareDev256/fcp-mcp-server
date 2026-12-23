@@ -2,12 +2,12 @@
 
 The 15 groups, the operations each one dispatches to, the prompts that ship with the server, generative fill, MCP tasks and skills, timestamp parsing and the environment variables. This page was moved out of the README in 0.40.0 without cuts. Back to the [README](../README.md).
 
-Contents: [Groups](#tools), [All operations](#all-111-operations), [Built-in prompts](#pre-built-prompts), [Prompt cookbook](#prompt-cookbook), [An example health check](#an-example-health-check), [Generative fill](#generative-fill--quote-then-confirm-then-insert-v0260), [Tasks, questions and skills](#tasks-questions-and-skills-over-mcp-v0360), [Claude Code skill](#claude-code-skill), [Timestamp parsing](#timestamp-parsing--how-import-tools-place-markers), [Environment variables](#environment-variables).
+Contents: [Groups](#tools), [All operations](#all-114-operations), [Built-in prompts](#pre-built-prompts), [Prompt cookbook](#prompt-cookbook), [An example health check](#an-example-health-check), [Generative fill](#generative-fill--quote-then-confirm-then-insert-v0260), [Tasks, questions and skills](#tasks-questions-and-skills-over-mcp-v0360), [Claude Code skill](#claude-code-skill), [Timestamp parsing](#timestamp-parsing--how-import-tools-place-markers), [Environment variables](#environment-variables).
 
 ## Tools
 
 As of v0.19.0, the MCP tool list Claude sees by default is **15 grouped
-verbs**, not 111 flat tool names:
+verbs**, not 114 flat tool names:
 
 | Group | Covers |
 |-------|--------|
@@ -28,14 +28,14 @@ verbs**, not 111 flat tool names:
 | `gen` | **Generative fill behind a money gate** — `gen_quote` prices a job (fal Kling/Wan, Gemini Omni Flash; Runway/Luma honest stubs); `gen_fill_gap` / `gen_broll` / `gen_extend_clip` refuse without `quote_id` + `confirm=true`, a key, and a price under `FCP_MCP_GEN_MAX_USD`; the result is ffprobed, attached as a `generated` lane clip with a marker, DTD-checked and journaled |
 
 Each call has the same shape: `{"action": "trim_clip", "args": {...}}`. The
-`action` is one of the 111 operation names below; `args` is whatever that
+`action` is one of the 114 operation names below; `args` is whatever that
 tool always took. The group dispatches straight into the same handler — the
 behavior is identical, only the schema Claude sees up front is smaller. An
 unknown or cross-group action returns an error listing the valid actions for
 that group, so a wrong guess is recoverable in one turn.
 
 **Grouping is what's advertised, not what's callable.** `call_tool` resolves
-every one of the 111 operation names from a handler registry that doesn't care
+every one of the 114 operation names from a handler registry that doesn't care
 what `list_tools` chose to show — an existing MCP config that calls `trim_clip`
 directly keeps working with no changes. If you'd rather also see the flat tool
 schemas (e.g. for debugging, or a client that doesn't like the grouped shape),
@@ -51,7 +51,7 @@ total. The 33 operations that were born as group actions (`preview`, `watch`,
 schema and are reached through their group.
 The flat tools will not be removed before a 1.0 release.
 
-## All 111 Operations
+## All 114 Operations
 
 The 114 operations below are what the 15 groups in [Tools](#tools) dispatch
 to — every `action` value the groups accept. The 78 flat-schema operations are
@@ -81,7 +81,7 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 | **Templates** | 2 | Pre-built timeline structures (intro/outro, lower thirds, music video) |
 | **Effects** | 1 | List FCP transition effects with UUIDs |
 | **Media** | 1 | Bulk relink moved/renamed media (rewrite `media-rep` src paths) |
-| **Transcript Intelligence** | 4 | Local Whisper transcription, transcript-driven cuts, filler-word removal, the one-page transcript pack |
+| **Transcript Intelligence** | 7 | Local Whisper transcription, transcript-driven cuts, filler-word and retake removal, the one-page transcript pack, captions from a transcript, captions to SRT |
 | **Live (macOS)** | 2 | Push FCPXML into the running FCP (zero-click Apple-event import); list open libraries |
 | **Preview** | 6 | Proxy render (burn-in, poster), labelled contact sheet, single frame, filmstrip+waveform check from the source media, text timeline, a per-cut filmstrip from the source media (`look`); pictures inline as image blocks |
 | **Watch** | 4 | Start/status/stop an export watch folder; pull the latest export and diff it |
@@ -91,7 +91,7 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 | **Find** | 4 | Shot search across transcript, metadata and vision tiers; warm the index; assemble a selects reel; list a drive's footage by shoot day (`find_footage`, read only) |
 | **View** | 2 | The MCP Apps timeline payload (`view_timeline`) and the clip inspector (`view_clip`) |
 | **Generative fill** | 4 | Quote a job, then fill a gap, add B-roll or extend a clip against a confirmed quote |
-| | **111** | |
+| | **114** | |
 
 <details>
 <summary><strong>Full tool reference (click to expand)</strong></summary>
@@ -156,7 +156,7 @@ characters, one to six seconds each, breaking at sentence ends and pauses. `form
 another frame rate, without a cached transcript or too short for their speech are skipped and named
 in the reply. A project that already has captions in that language is refused.
 `captions_to_srt` writes a timeline's captions, these or Final Cut's own, as an `.srt` timed from
-the start of the timeline. Pass `language` when the timeline holds more than one.
+the start of the timeline. Pass `language`, `format` or both when the timeline holds more than one set.
 
 #### v0.9.0 — Live Mode (macOS + Final Cut Pro) — 2 tools
 `push_to_fcp` (zero-click FCPXML import into the running FCP via Apple event) · `list_fcp_libraries` (enumerate open libraries/events/projects)
