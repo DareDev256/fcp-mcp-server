@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.48.0] - 2026-12-23
 
 Minor release: three new operations (123 in the same 15 groups). Safe to take mid-cut: no existing operation
 changes its output.
