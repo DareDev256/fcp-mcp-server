@@ -152,7 +152,7 @@ class Desktop:
                 raise FetchRefusedError(permission_message("Automation", "turn on System Events under"))
             if "-25211" in err or "assistive" in err:
                 raise FetchRefusedError(permission_message())
-            raise RuntimeError(err or "AppleScript failed")
+            raise FetchRefusedError(f"Final Cut Pro did not answer as expected: {err or 'no reason given'}")
         return proc.stdout.rstrip("\n")
 
     def _in_app(self, body: str, timeout: float = 20) -> str:
@@ -274,6 +274,12 @@ class Desktop:
 
     def shown_name(self, folder: Path) -> str:
         """The folder's name as macOS shows it: ~/Movies is "Filme" in German."""
+        try:
+            return self._shown_name(folder) or folder.name
+        except subprocess.TimeoutExpired:
+            return folder.name
+
+    def _shown_name(self, folder: Path) -> str:
         proc = subprocess.run(
             ["osascript", "-l", "JavaScript", "-e", "function run(a) { ObjC.import('Foundation'); "
              "return $.NSFileManager.defaultManager.displayNameAtPath(a[0]).js }", str(folder)],
@@ -342,7 +348,7 @@ def free_path(folder: Path, project: str, now: datetime) -> Path:
     """``<project> <date> <time>.fcpxmld`` in *folder*, under a name nothing there has."""
     stem = re.sub(r"[/:\\\x00-\x1f]", "-", project).strip(" .") or "Untitled"
     # A file name holds 255 bytes, and one character can take four.
-    stem = stem.encode("utf-8")[:200].decode("utf-8", "ignore").strip()
+    stem = stem.encode("utf-8")[:140].decode("utf-8", "ignore").strip()
     stem = f"{stem} {now:%Y-%m-%d %H.%M.%S}"
     path, count = folder / f"{stem}.fcpxmld", 2
     while path.exists() or path.with_suffix(".fcpxml").exists():
@@ -435,8 +441,8 @@ def _fetch(folder: Path, project: Optional[str], mac: Desktop, sleep: Callable[[
         if mac.set_name(target.stem) != target.stem:
             raise FetchRefusedError("The Export XML panel did not take the file name.")
         mac.press_save()
-        pressed = False
         saved = _wait_for_file(mac, target, sleep)
+        pressed = False
     finally:
         if pressed:
             _quietly(lambda: _close_panel(mac, sleep))
@@ -485,7 +491,10 @@ def _wait_for_file(mac: Desktop, target: Path, sleep: Callable[[float], None]) -
     """The finished export: it reads as XML and held one size for a second."""
     options = (target, target.with_suffix(".fcpxml"))
     last, held = None, 0
-    for _ in range(int(SAVE_SECONDS / 0.5)):
+    for turn in range(int(SAVE_SECONDS / 0.5)):
+        if last is None and turn >= 20 and mac.panel_open():
+            raise FetchRefusedError("Final Cut Pro is asking something in its Export XML panel, so nothing was "
+                                    "saved. Is the disk full, or the folder read-only?")
         for path in options:
             size = _written(path)
             if size is None:

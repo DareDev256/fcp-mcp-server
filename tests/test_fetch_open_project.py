@@ -37,7 +37,7 @@ class Mac:
         self.state = {"running": True, "allowed": True, "windows": [Window("Final Cut Pro", "AXStandardWindow", False, 0)],
                       "timeline": True, "item": "enabled", "shows_panel": True, "body": PROJECT.format(name="My Cut"),
                       "steal_at": None, "flat": False, "takes_folder": True, "late": 0,
-                      "gone_at": None, "stuck": 0, "shown": None, "drops_item": False}
+                      "gone_at": None, "stuck": 0, "shown": None, "drops_item": False, "save_asks": False}
         self.state.update(over)
 
     def _do(self, what):
@@ -124,6 +124,8 @@ class Mac:
         return name
 
     def press_save(self):
+        if self.state["save_asks"]:  # an alert over the panel: disk full, no permission
+            return
         self.panel = False
         path = self.typed / f"{self.name}.fcpxml{'' if self.state['flat'] else 'd'}"
         assert not path.exists(), "saved over an existing file"
@@ -185,6 +187,7 @@ def test_a_plain_window_that_reads_as_a_dialog_in_the_background_is_not_one(tmp_
     ({"item": "missing"}, None, "not found"),
     ({"shows_panel": False}, None, "did not show"),
     ({"late": 126}, None, "did not show"),  # it opens just after the wait ended
+    ({"save_asks": True}, None, "asking something"),
     ({"drops_item": True}, None, "not found"),
     ({"stuck": 1, "takes_folder": False}, None, "did not switch"),  # Cancel fails once
     ({"gone_at": "folder sheet"}, None, "panel was closed"),
@@ -224,7 +227,7 @@ def test_an_existing_file_is_never_reused(tmp_path):
     assert (Path(first.path) / "Info.fcpxml").read_bytes() == before
 
 
-@pytest.mark.parametrize("name", ["../../etc/x:y", "あ" * 200, "🎬" * 200, "...", ""])
+@pytest.mark.parametrize("name", ["../../etc/x:y", "あ" * 200, "é" * 200, "🎬" * 200, "...", ""])
 def test_any_project_name_becomes_a_file_in_the_folder(tmp_path, name):
     path = fcp_fetch.free_path(tmp_path, name, NOW)
     path.mkdir()
@@ -267,6 +270,16 @@ def test_the_two_macos_permissions_are_told_apart(monkeypatch):
         monkeypatch.setattr(fcp_fetch.subprocess, "run", lambda *a, _c=code, **k: subprocess.CompletedProcess(a, 1, "", _c))
         with pytest.raises(FetchRefusedError, match=f"Security > {pane}"):
             fcp_fetch.Desktop()._run("x")
+
+
+def test_a_failed_name_lookup_falls_back_to_the_folders_own(monkeypatch, tmp_path):
+    def slow(*a, **k):
+        raise subprocess.TimeoutExpired("osascript", 20)
+    for fake in (slow, lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "broken")):
+        monkeypatch.setattr(fcp_fetch.subprocess, "run", fake)
+        assert fcp_fetch.Desktop().shown_name(tmp_path / "Movies") == "Movies"
+    with pytest.raises(FetchRefusedError, match="did not answer as expected: broken"):
+        fcp_fetch.Desktop()._run("x")
 
 
 def test_no_key_is_sent_without_its_guards(monkeypatch):
