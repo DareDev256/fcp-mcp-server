@@ -9,8 +9,8 @@ changes its output.
 - **Fetch the project open in Final Cut Pro.** `watch.fetch_open_project` presses `File > Export XML` for you
   through macOS Accessibility, saves under a new name, checks that the file holds one project, and puts the app
   you were in back in front. It changes nothing in the project and never replaces a file. It refuses when Final
-  Cut is closed, a dialog is open, nothing is in the timeline, or the open project is not the one you named. macOS
-  asks once for the Accessibility permission. Tried in Final Cut Pro 13.0.1 on a small test library:
+  Cut is closed, a dialog is open, nothing is in the timeline, or the open project is not the one you named. It
+  needs macOS's Accessibility and Automation permissions, each asked for once. Tried in Final Cut Pro 13.0.1 on a small test library:
   `docs/fetch-validation.md` has each case and its time. The idea was studied in Edit Twin by Alyssa's World (MIT);
   this is a separate implementation.
 - **Read a project out of a library without touching the screen.** `watch.fetch_project` (Final Cut Pro 13.0 or

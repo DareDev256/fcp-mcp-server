@@ -9,7 +9,8 @@ with Final Cut closed, no window and no permission. Two measured facts
    for an export. So it is never pointed at the editor's library: it gets a
    copy of the databases alone (``CurrentVersion.*`` and ``Settings.plist``;
    no media, no render files), taken with SQLite's own online backup, which
-   reads a consistent state while Final Cut has the file open.
+   reads a consistent state while Final Cut has the file open. A database with
+   a write-ahead log (Final Cut's have none) is copied as files instead.
 2. Media kept inside the library then reads as inside the COPY. Those paths
    are written back to the real library, and a linked file (a symlink under
    ``Original Media``) to what it points at.
@@ -25,6 +26,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -75,16 +77,15 @@ def copy_databases(library: Path, dest: Path) -> int:
         target = dest / source.relative_to(library)
         target.parent.mkdir(parents=True, exist_ok=True)
         with open(source, "rb") as handle:
-            is_database = handle.read(16) == b"SQLite format 3\x00"
-        if not is_database:
+            header = handle.read(20)
+        if header[:16] != b"SQLite format 3\x00":
             shutil.copyfile(source, target)
             continue
         log = source.with_name(source.name + "-wal")
-        if log.is_file():
-            # Reading through a write-ahead log makes SQLite write beside the
-            # original, so the pair is copied and opened over there instead.
-            shutil.copyfile(source, target)
-            shutil.copyfile(log, target.with_name(target.name + "-wal"))
+        if log.is_file() or header[18:20] != b"\x01\x01":
+            # In write-ahead mode SQLite writes a -shm beside a database even to
+            # read it, log or no log, so the files are copied and opened over there.
+            _copy_pair(source, log, target)
             copied += 1
             continue
         # mode=ro: never creates, never writes, never takes a write lock.
@@ -99,6 +100,24 @@ def copy_databases(library: Path, dest: Path) -> int:
             origin.close()
         copied += 1
     return copied
+
+
+def _copy_pair(source: Path, log: Path, target: Path) -> None:
+    """Copy a database and its write-ahead log as of one moment, or refuse."""
+    def state():
+        return [(p.stat().st_mtime_ns, p.stat().st_size) if p.is_file() else None for p in (source, log)]
+
+    kept = target.with_name(target.name + "-wal")
+    for _ in range(5):
+        before = state()
+        shutil.copyfile(source, target)
+        kept.unlink(missing_ok=True)
+        if before[1]:
+            shutil.copyfile(log, kept)
+        if state() == before:
+            return
+        time.sleep(0.5)
+    raise LibraryReadError("The library kept changing while it was read. Wait for Final Cut Pro to finish, then try again.")
 
 
 def _real_media(src: str, copy: Path, library: Path) -> str:

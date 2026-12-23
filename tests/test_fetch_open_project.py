@@ -484,3 +484,64 @@ def test_apples_own_tool_still_reads_a_copy_of_the_databases_alone(tmp_path, mon
     project, path = fcp_library.export_project(str(library), tmp_path / "out")
     assert project.name == "Real" and _bytes(library) == before
     assert fcp_fetch.read_back(path)[0] == "Real"
+
+
+def test_a_closed_library_in_write_ahead_mode_gets_no_file_beside_it(library, tool):
+    """No -wal on disk, yet the header says write-ahead: SQLite would still write a -shm to read it."""
+    db = library / "E/CurrentVersion.fcpevent"
+    db.unlink()
+    writer = sqlite3.connect(db)
+    writer.execute("pragma journal_mode=wal")
+    writer.execute("create table t (x)")
+    writer.execute("insert into t values (7)")
+    writer.commit()
+    writer.close()  # folds the log back in and removes it
+    assert not db.with_name(db.name + "-wal").exists()
+    before, seen = _bytes(library), []
+    real = sqlite3.connect
+
+    def connect(target, *args, **kwargs):
+        seen.append(str(target))
+        return real(target, *args, **kwargs)
+
+    fcp_library.sqlite3 = type("Sqlite", (), {"connect": staticmethod(connect)})
+    try:
+        fcp_library.copy_databases(library, tool / "copy")
+    finally:
+        fcp_library.sqlite3 = sqlite3
+    assert not any("E/CurrentVersion.fcpevent" in target and "copy" not in target for target in seen)
+    assert _bytes(library) == before
+    assert real(tool / "copy/E/CurrentVersion.fcpevent").execute("select x from t").fetchall() == [(7,)]
+
+
+def test_a_library_that_changes_under_the_copy_is_read_again_or_refused(tool, monkeypatch):
+    source, log, target = tool / "a.db", tool / "a.db-wal", tool / "copy.db"
+    source.write_bytes(b"one")
+    log.write_bytes(b"log one")
+    monkeypatch.setattr(fcp_library.time, "sleep", lambda s: None)
+    real, changes = shutil.copyfile, [1]
+
+    def copyfile(src, dst):
+        real(src, dst)
+        if src == source and changes and changes[0]:
+            changes[0] -= 1
+            source.write_bytes(source.read_bytes() + b" more")  # a checkpoint between the two copies
+
+    monkeypatch.setattr(fcp_library.shutil, "copyfile", copyfile)
+    fcp_library._copy_pair(source, log, target)
+    assert target.read_bytes() == source.read_bytes() == b"one more"
+    changes[0] = 99
+    with pytest.raises(fcp_library.LibraryReadError, match="kept changing"):
+        fcp_library._copy_pair(source, log, target)
+
+
+def test_a_panel_that_will_not_close_is_said(tmp_path):
+    class Stuck(Mac):
+        def cancel(self):
+            self._do("cancel")
+
+    with pytest.raises(FetchRefusedError, match=r"not \"Other\".*panel is still open: close it there"):
+        _fetch(Stuck(), tmp_path, project="Other")
+    with pytest.raises(FetchRefusedError) as closed:
+        _fetch(Mac(), tmp_path, project="Other")
+    assert "still open" not in str(closed.value)

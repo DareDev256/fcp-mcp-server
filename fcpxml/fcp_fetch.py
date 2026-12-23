@@ -14,8 +14,8 @@ harm:
   not depend on the Mac being in English.
 - Two keystrokes only, Go to Folder and Return. The script that sends one first
   reads that Final Cut is in front and that its panel (for Return, the folder
-  sheet holding the exact path) is open, so neither can land in the timeline
-  or in another app. Everything else is set through Accessibility.
+  sheet holding the exact path) is open, and sends nothing if not. Everything
+  else is set through Accessibility.
 - It saves under a name that does not exist yet and never presses Replace.
 - What was saved is read back: one project and nothing else, or it is refused.
   Export XML follows the selection, so a clip selected in the browser would
@@ -446,10 +446,11 @@ def _fetch(folder: Path, project: Optional[str], mac: Desktop, sleep: Callable[[
             raise FetchRefusedError("The Export XML panel did not take the file name.")
         mac.press_save()
         saved = _wait_for_file(mac, target, sleep)
-        pressed = False
+    except Exception as problem:
+        if pressed and not _close_panel(mac, sleep):
+            raise FetchRefusedError(f"{problem} Final Cut's Export XML panel is still open: close it there.") from problem
+        raise
     finally:
-        if pressed:
-            _quietly(lambda: _close_panel(mac, sleep))
         if before:
             _quietly(lambda: mac.give_back(before))
     try:
@@ -464,14 +465,19 @@ def _fetch(folder: Path, project: Optional[str], mac: Desktop, sleep: Callable[[
     return Fetched(str(saved), name, now, version)
 
 
-def _close_panel(mac: Desktop, sleep: Callable[[float], None]) -> None:
-    """Close the save panel, also one that opens late or needs asking twice."""
-    for _ in range(3):
-        if not _wait(mac.panel_open, 2, sleep):
-            return
-        _quietly(mac.cancel)
-        if _wait(lambda: not mac.panel_open(), 2, sleep):
-            return
+def _close_panel(mac: Desktop, sleep: Callable[[float], None]) -> bool:
+    """Close the save panel, also one that opens late or needs asking twice.
+    False when it is still there, or nobody could tell."""
+    try:
+        for _ in range(3):
+            if not _wait(mac.panel_open, 2, sleep):
+                return True
+            _quietly(mac.cancel)
+            if _wait(lambda: not mac.panel_open(), 2, sleep):
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _go_to_folder(mac: Desktop, folder: Path, sleep: Callable[[float], None]) -> None:
@@ -496,7 +502,7 @@ def _wait_for_file(mac: Desktop, target: Path, sleep: Callable[[float], None]) -
     options = (target, target.with_suffix(".fcpxml"))
     last, held = None, 0
     for turn in range(int(SAVE_SECONDS / 0.5)):
-        if last is None and turn >= 20 and mac.panel_open():
+        if last is None and turn >= 60 and mac.panel_open():
             raise FetchRefusedError("Final Cut Pro is asking something in its Export XML panel, so nothing was "
                                     "saved. Is the disk full, or the folder read-only?")
         for path in options:

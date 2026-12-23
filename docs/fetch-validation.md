@@ -42,4 +42,7 @@ alone. One synthetic clip with hard cuts: this says nothing about dissolves or d
   the timeline is brought forward first, and an export that holds a clip instead of a project is refused.
 - Final Cut in a language other than English. The menu titles for its other languages are read from the app.
 - Final Cut Pro 12 and earlier with this command.
+- `fetch_project` on a library that holds its own media (the file paths are written back to the real library;
+  covered by tests with a stand-in library, not by this run), and with Final Cut closed in this run.
+- A Replace or disk-full message on top of the save panel. If the panel cannot be closed, the reply says so.
 - A long project, or a library on a network drive.
