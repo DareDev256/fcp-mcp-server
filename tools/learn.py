@@ -39,7 +39,10 @@ def _paths(args: dict, key: str) -> list:
 def _read(srv, path: str) -> compare.Cut:
     real = Path(srv._validate_filepath(path, (".fcpxml", ".fcpxmld")))
     if real.is_dir():
-        real = real / "Info.fcpxml"
+        inside = (real / "Info.fcpxml").resolve()
+        if not inside.is_relative_to(real):
+            raise ValueError(f"{Path(path).name}: its Info.fcpxml points outside the bundle, so it was not read")
+        real = Path(srv._validate_filepath(str(inside), (".fcpxml",)))
     try:
         return compare.read_cut(safe_parse(str(real)).getroot())
     except ValueError as exc:
@@ -50,8 +53,15 @@ def _what_plays(cut: compare.Cut) -> tuple:
     """A cut by what it plays, not by where it is saved: a second export, a
     copy, a bundle and the file inside it are all the same cut."""
     def rows(pieces):
-        return tuple((cut.files[p.file].name, cut.files[p.file].origin, p.start, p.end) for p in pieces)
-    return rows(cut.main), rows(cut.connected), tuple((u.name, u.reason) for u in cut.unread)
+        out: list[tuple] = []
+        for p in pieces:
+            if out and out[-1][0] == p.file and out[-1][2] == p.start:
+                out[-1] = (p.file, out[-1][1], p.end)      # only bladed there
+            else:
+                out.append((p.file, p.start, p.end))
+        return tuple(out)
+    unread = tuple((u.name, u.reason, tuple(sorted((p, tuple(r)) for p, r in u.cover.items()))) for u in cut.unread)
+    return cut.length, rows(cut.main), rows(cut.connected), unread
 
 
 def _words(srv, path: str) -> dict:
@@ -63,20 +73,23 @@ def _words(srv, path: str) -> dict:
                  for w in data["words"]]
     except (KeyError, TypeError, ValueError, AttributeError):
         raise ValueError(f"{path} has a word without a start and an end time") from None
+    if not words:
+        raise ValueError(f"{path} has no words in it, so it says nothing about where the speech is")
     return {"source": data.get("source"), "file": Path(path).name, "words": sorted(words)}
 
 
 def _transcript_for(transcript: dict, files: list[compare.SourceFile]) -> str:
     """The file a transcript belongs to: by the name it holds, its own file
-    name, or because there is only one."""
+    name, or because there is only one and it names no other."""
     for test in (lambda f: f.name == transcript["source"],
                  lambda f: Path(f.name).stem + "_transcript.json" == transcript["file"]):
         hits = [f.path for f in files if test(f)]
         if len(hits) == 1:
             return hits[0]
-    if len(files) == 1:
+    if len(files) == 1 and not transcript["source"]:
         return files[0].path
-    raise ValueError(f"cannot tell which file this transcript is for: {transcript['file']}. "
+    raise ValueError(f"cannot tell which file this transcript is for: {transcript['file']}"
+                     f"{' was made from ' + str(transcript['source']) if transcript['source'] else ''}. "
                      f"The cut uses {', '.join(sorted(f.name for f in files))}")
 
 
@@ -178,7 +191,7 @@ def _pause_facts(pair: dict) -> dict:
     changed = [p for p in pauses if p.change]
     after = [p.after for p in changed if p.after is not None]
     before = [p.before for p in changed if p.before is not None]
-    cut = [p.end - p.start for p in changed if p.change != "put back"]
+    cut = [p.end - p.start for p in changed if p.change == "cut"]
     left = [p.end - p.start for p in pauses if p.finished == p.end - p.start]
     return {
         "cut_or_shortened": sum(p.change == "cut" for p in changed),
@@ -262,6 +275,10 @@ def _value(key: str, value) -> str:
 
 def _proposal_text(p, sides: tuple, unread: bool) -> str:
     out = "## Proposed silence settings\n"
+    if p.not_searched:
+        out += (f"Not searched: noise_db {', '.join(f'{float(level):g}' for level in p.not_searched)}. That loud, "
+                "speech here reads as quiet and the pauses cannot be told apart for a fair test. "
+                f"With {fit.MIN_CUTS_APART} finished cuts or more, every level is searched.\n\n")
     if p.settings is None:
         out += f"None. {p.why}" + (" Pauses inside clips that could not be read are not counted.\n" if unread else "\n")
         if p.now is not None:
@@ -357,7 +374,8 @@ def _proposal_data(p) -> dict:
         "why_not": p.why or None, "more_pause_edits_needed": p.more_needed,
         "current_settings": current, "pause_edits": p.edits, "finished_cuts": p.cuts,
         "with_current_settings": _score_data(p.now), "with_learned_settings_held_out": _score_data(p.then),
-        "held_out": p.checked_on or None, "saved": False,
+        "held_out": p.checked_on or None, "noise_levels_not_searched": [float(level) for level in p.not_searched],
+        "saved": False,
     }
 
 

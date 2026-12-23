@@ -22,6 +22,7 @@ from fcpxml import edit_profiles as ep
 from fcpxml.media_intel import detect_silence
 from fcpxml.safe_xml import safe_fromstring, safe_parse
 from tests import edit_sim as sim
+from tools import learn as learn_tools
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 F = Fraction
@@ -54,7 +55,19 @@ def r(*pairs):
 
 def cut_of(ranges, talk=TALK, body=None, extra=""):
     xml = sim.document(body if body is not None else sim.clips(talk, ranges), [talk, OTHER], extra=extra)
-    return ec.read_cut(safe_fromstring(xml))
+    cut = ec.read_cut(safe_fromstring(xml))
+    says_nothing_of_itself(cut)
+    return cut
+
+
+def says_nothing_of_itself(cut, quiet=QUIET):
+    """A cut compared with itself has no edits. Every cut these tests build goes through here."""
+    assert ec.find_moves(cut, cut) == []
+    for path in cut.files:
+        for q in (quiet, [], None):
+            c = ec.compare_file(cut, cut, path, q)
+            assert (c.removed, c.restored, c.connected_removed, c.connected_added, c.edits) == (0, 0, 0, 0, 0)
+            assert (c.taken_out, c.brought_in, c.lifted) == ([], [], [])
 
 
 def compared(rough, finished, quiet=QUIET, path=str(TALK.path)):
@@ -590,6 +603,175 @@ def test_the_reply_names_unread_clips(tmp_path):
 ])
 def test_bad_calls_are_refused_in_plain_words(args, said):
     assert said in call("organize", "learn_from_edit", **args)[0].text
+
+
+# -- second review round ---------------------------------------------------------------
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+@pytest.mark.parametrize("name", ["sample", "music-video"])
+def test_the_example_projects_have_no_edits_against_themselves(name):
+    says_nothing_of_itself(ec.read_cut(safe_parse(str(REPO / "examples" / f"{name}.fcpxml")).getroot()))
+
+
+def test_repeated_source_is_not_a_move():
+    cut_of(r((0, 20), (20, 40), (0, 20)))          # against itself, in cut_of
+    rng = random.Random(4)
+    for _ in range(60):
+        rows = [(a := rng.randint(0, 50), a + rng.randint(1, 9)) for _ in range(rng.randint(1, 12))]
+        cut_of(r(*rows))
+    rough = cut_of(r((0, 20), (20, 40), (0, 20)))
+    # The first use went; the second did not move.
+    assert ec.find_moves(rough, cut_of(r((20, 40), (0, 20)))) == []
+    # Used once more than before is a repeat, not a move.
+    assert ec.find_moves(cut_of(r((0, 20), (20, 40))), rough) == []
+    # And with repeats about, a real move is still one.
+    rough = cut_of(r((0, 9), (20, 30), (0, 9), (40, 45), (50, 60)))
+    move, = ec.find_moves(rough, cut_of(r((40, 45), (0, 9), (20, 30), (0, 9), (50, 60))))
+    assert move.parts == ((str(TALK.path), 40, 45),) and move.earlier
+
+
+def test_speech_cut_beside_a_pause_already_gone_is_not_a_pause():
+    quiet = r((10, 14))
+    rough = cut_of(r((0, "10.05"), ("13.95", 60)))
+    c = compared(rough, cut_of(r((0, "8.85"), ("13.95", 60))), quiet)
+    assert c.taken_out == [(F("8.85"), F("10.05"))] and c.trims == [(F("10.05"), F("13.95"))]
+    assert c.pauses == [] and c.edits == 0
+    # Tightening the same pause by a clipped word tail still is one.
+    c = compared(rough, cut_of(r((0, "9.9"), ("13.95", 60))), quiet)
+    assert c.taken_out == [] and [(p.change, p.after) for p in c.pauses] == [("cut", F("-0.1"))]
+
+
+def test_two_cuts_in_one_pause_keep_what_is_beside_the_speech():
+    c = compared(cut_of(r((0, 60))), cut_of(r((0, "10.1"), ("10.5", "10.9"), ("12.8", 60))), r((10, 13)))
+    assert [(p.after, p.before) for p in c.pauses] == [(F("0.1"), F("0.2"))]
+
+
+def test_a_cut_that_only_moved_is_not_the_shortest_pause_cut():
+    c = compared(cut_of(r((0, 10), ("10.5", 60))), cut_of(r((0, "10.3"), ("10.8", 60))), r((10, 11)))
+    facts = learn_tools._pause_facts({"files": [c]})
+    assert facts["cut_moved"] == 1 and facts["shortest_cut"] is None
+
+
+def test_only_sound_in_step_with_the_picture_is_its_own():
+    def audio(**at):
+        return '<audio ref="a1" ' + " ".join(f'{k}="{v}"' for k, v in at.items()) + "/>"
+    connected = {"later in the file": audio(lane=-2, offset="5s", start="40s", duration="6s"),
+                 "in step but short": audio(lane=-2, offset="5s", start="5s", duration="6s"),
+                 "above the picture": audio(lane=1, offset="0s", start="0s", duration="60s")}
+    for why, a in connected.items():
+        cut = cut_of(None, body=wrapped("", a))
+        assert len(cut.main) == len(cut.connected) == 1, why
+    own = audio(lane=-1, offset="0s", start="0s", duration="60s")
+    assert cut_of(None, body=wrapped("", own + own.replace("-1", "-2"))).connected == []
+    # On a timecoded file, with and without the starts written out.
+    for start in ('start="3600s"', ""):
+        for offset in ("3600s",) if start else ("3600s", "0s"):
+            body = (f'<clip name="t" offset="0s" start="3610s" duration="20s"><video ref="a1" offset="3600s" {start} '
+                    f'duration="60s"><audio lane="-1" ref="a1" offset="{offset}" {start} duration="60s"/></video></clip>')
+            cut = cut_of(None, CODED, body=body)
+            assert [(p.start, p.end) for p in cut.main] == [(10, 30)] and cut.connected == [], (start, offset)
+
+
+@pytest.mark.parametrize("speed", ["", MAP])
+def test_a_clip_connected_to_the_sound_half_is_not_removed(speed):
+    hung = '<asset-clip lane="1" ref="a2" name="b" offset="2s" start="7s" duration="3s"/>'
+    own = f'<audio lane="-1" ref="a1" offset="0s" start="0s" duration="60s">{speed}{hung}</audio>'
+    for body in (wrapped("", own), wrapped(own)):
+        cut = cut_of(None, body=body)
+        if speed:       # unread as a whole: what hangs inside might be playing
+            assert ec.within(cut.unread[0].cover[str(OTHER.path)], (F(7), F(10))) == r((7, 10))
+        else:
+            assert pieces(cut) == [("broll.mov", 7, 10)]
+
+
+def test_what_is_inside_a_clip_shows_only_while_the_clip_does():
+    item = '<asset-clip ref="a2" offset="{}s" start="{}s" duration="{}s"{}/>'
+    story = '<spine lane="1" offset="15s">' + item.format(0, 1, 8, "") + item.format(8, 30, 9, "") + "</spine>"
+    assert pieces(cut_of(None, body=wrapped("", story))) == [("broll.mov", 1, 6)]
+    assert pieces(cut_of(None, body=wrapped("", story, start=5))) == [("broll.mov", 1, 9), ("broll.mov", 30, 32)]
+    # Hung on something that is itself outside the clip's window.
+    nested = item.format(40, 0, 5, ' lane="1"').replace("/>", ">" + item.format(0, 50, 5, ' lane="1"') + "</asset-clip>")
+    assert pieces(cut_of(None, body=wrapped("", nested))) == []
+    # A clip connected to the wrapper itself is an ordinary connected clip: it plays past its parent's end.
+    assert pieces(cut_of(None, body=wrapped(item.format(15, 0, 30, ' lane="1"')))) == [("broll.mov", 0, 30)]
+
+
+def test_different_cuts_are_not_the_same_cut():
+    def compound(ref):
+        extra = "".join(f'<media id="m{i}" name="m"><sequence format="r1"><spine>{sim.clips(t, r((0, 10)), f"a{i}")}'
+                        '</spine></sequence></media>' for i, t in ((1, TALK), (2, OTHER)))
+        return cut_of(None, body=f'<ref-clip ref="{ref}" name="c" duration="10s"/>', extra=extra)
+    same = learn_tools._what_plays
+    assert same(compound("m1")) != same(compound("m2")) and same(compound("m1")) == same(compound("m1"))
+    elsewhere = sim.Talk(Path("/other/talk.wav"), F(60), [], -50, -10)
+    assert same(cut_of(r((0, 60)))) != same(cut_of(r((0, 60)), elsewhere))
+    assert same(cut_of(r((0, 20), (20, 60)))) == same(cut_of(r((0, 60))))
+    assert same(cut_of(r((0, 20), (30, 60)))) != same(cut_of(r((0, 60))))
+
+
+def test_a_bundle_is_read_only_inside_itself(tmp_path):
+    rough = sim.write_cut(tmp_path / "r.fcpxml", TALK, r((0, 60)))
+    bundle = tmp_path / "x.fcpxmld"
+    bundle.mkdir()
+    text = call("organize", "learn_from_edit", rough=rough, finished=str(bundle))[0].text
+    assert "Invalid bundle (no Info.fcpxml)" in text
+    (bundle / "Info.fcpxml").symlink_to(rough)
+    text = call("organize", "learn_from_edit", rough=rough, finished=str(bundle))[0].text
+    assert "points outside the bundle" in text
+    (bundle / "Info.fcpxml").unlink()
+    (bundle / "Info.fcpxml").write_text(Path(rough).read_text())
+    assert "# What you changed" in learn(rough, str(bundle))[0]
+
+
+def test_a_transcript_that_cannot_be_this_files_is_refused(tmp_path):
+    rough = sim.write_cut(tmp_path / "r.fcpxml", TALK, r((0, 60)))
+    done = sim.write_cut(tmp_path / "f.fcpxml", TALK, r((0, 20), (30, 60)))
+    path = tmp_path / "notes.json"
+
+    def ask(**doc):
+        path.write_text(json.dumps(doc))
+        return call("organize", "learn_from_edit", rough=rough, finished=done, transcript=str(path))[0].text
+    word = [{"word": "hi", "start": 20.5, "end": 29}]
+    assert "has no words in it" in ask(source="talk.wav", words=[])
+    text = ask(source="other.wav", words=word)
+    assert "was made from other.wav" in text and "talk.wav" in text
+    assert '"hi"' in ask(source="talk.wav", words=word) and '"hi"' in ask(words=word)
+
+
+def test_levels_left_out_of_the_search_are_said():
+    """Speech at -25 dB: louder levels hear one long silence, so the search leaves them out."""
+    pauses = [(F(10 * i), F(10 * i + 2)) for i in range(1, 40)]
+    talk = sim.Talk(Path("/nowhere/long.wav"), F(400), [], -50, -25)
+    trims = [(a + F(3, 10), b - F(3, 10)) for a, b in pauses]
+    c = ec.compare_file(cut_of(r((0, 400)), talk), cut_of(ec.subtract(r((0, 400)), trims), talk), str(talk.path), pauses)
+    p = ef.propose([ef.Sample(0, c, {F(v): r((0, 400)) if v > -30 else pauses for v in ef.LEVELS}, FRAME)], NOW)
+    assert p.settings is not None and p.not_searched == (-25, -20)
+    assert "Not searched: noise_db -25, -20." in learn_tools._proposal_text(p, (None, None), False)
+    assert learn_tools._proposal_data(p)["noise_levels_not_searched"] == [-25.0, -20.0]
+    p = ef.propose([ef.Sample(0, c, {F(v): pauses for v in ef.LEVELS}, FRAME)], NOW)
+    assert p.not_searched == () and "Not searched" not in learn_tools._proposal_text(p, (None, None), False)
+
+
+def test_a_folder_is_private_from_the_start_and_a_profile_never_missing(tmp_path, monkeypatch):
+    old = os.umask(0)
+    try:
+        monkeypatch.setattr(ep.os, "chmod", lambda *a, **k: pytest.fail("a mode set after the fact"))
+        ep.save("x", {"padding": 0.1})
+    finally:
+        os.umask(old)
+    path = tmp_path / "profiles" / "x.json"
+    assert [stat.S_IMODE(p.stat().st_mode) for p in (path.parent, path)] == [0o700, 0o600]
+    real, seen = os.replace, []
+
+    def replace(a, b):
+        seen.append(json.loads(Path(b).read_text())["settings"])
+        real(a, b)
+    monkeypatch.setattr(ep.os, "replace", replace)
+    _, moved = ep.save("x", {"padding": 0.2}, replace=True)
+    assert seen == [{"padding": 0.1}] == [json.loads(moved.read_text())["settings"]]
+    assert ep.load("x")["settings"] == {"padding": 0.2} and stat.S_IMODE(moved.stat().st_mode) == 0o600
 
 
 # -- profiles ----------------------------------------------------------------------------------

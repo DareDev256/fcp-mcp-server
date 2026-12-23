@@ -18,7 +18,7 @@ passed in.
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import accumulate
@@ -225,8 +225,9 @@ class _Reader:
         path = self.file_of(ref)
         if path is not None:
             add(path, self._whole(path) if retimed else self._reach(el, path))
+        mine = self._content(el)[1] if own and el.tag == "clip" else []
         for child in el:
-            if own and el.tag != "sync-clip" and _on_lane(child):
+            if own and el.tag != "sync-clip" and _on_lane(child) and child not in mine:
                 continue
             for path, ranges in self.cover(child, seen, retimed=inside).items():
                 add(path, ranges)
@@ -267,7 +268,12 @@ class _Reader:
         """One element of a storyline; ``at`` is None off the main storyline.
         ``shows`` is the part of it that plays, from its own head, when that
         can be less than its duration."""
-        self._hanging(el)
+        window = None
+        if shows is not None:
+            asset = self.cut.files.get(self.file_of(el.get("ref")) or "")
+            begin = parse_seconds(el.get("start") or f"{asset.origin if asset else 0}s")
+            window = (begin + shows[0], begin + shows[1])
+        self._hanging(el, window=window)
         if el.tag in _NO_SOURCE:
             self.cut.no_source += 1
             return
@@ -282,11 +288,10 @@ class _Reader:
         source, shift, sound = el, ZERO, []
         if el.tag == "clip":
             inner = [c for c in el if c.tag in _CONTENT and not _on_lane(c)]
-            if not inner:
+            source, sound = self._content(el)
+            if source is None:
                 self.cut.no_source += 1
                 return
-            source = next((c for c in inner if c.tag != "audio"), inner[0])
-            sound = self._own_sound(el, source)
             if source.tag not in ("video", "audio", "asset-clip") or any(
                     c is not source and c not in sound for c in inner):
                 self._refuse(el, "clip with more than one source inside")
@@ -321,36 +326,57 @@ class _Reader:
         (self.cut.connected if at is None else self.cut.main).append(piece)
         if source is not el:
             # What hangs inside the content shows only while the clip does.
-            self._hanging(source, sound, (first + info.origin, piece.end + info.origin))
+            # Its sound half lines up with it, so the same window holds there.
+            for half in (source, *sound):
+                self._hanging(half, sound, (first + info.origin, last + info.origin))
 
-    @staticmethod
-    def _own_sound(el: ET.Element, source: ET.Element) -> list[ET.Element]:
-        """The sound half of a wrapped clip: <audio> of the same media, beside
-        its picture or inside it, on a lane or not. Not something connected."""
-        return [a for node in (el, source) for a in node
-                if a.tag == "audio" and a is not source and a.get("ref") == source.get("ref")]
+    def _content(self, el: ET.Element) -> tuple[Optional[ET.Element], list[ET.Element]]:
+        """What a <clip> wraps: its picture (or sound), and the sound half of
+        that picture. The sound half is <audio> of the same media, beside the
+        picture or inside it, that plays in step with it for as long as the
+        clip shows. Any other <audio> is something connected."""
+        inner = [c for c in el if c.tag in _CONTENT and not _on_lane(c)]
+        source = next((c for c in inner if c.tag != "audio"), inner[0] if inner else None)
+        path = self.file_of(source.get("ref")) if source is not None else None
+        if path is None:
+            return source, []
+        origin, frame = self.cut.files[path].origin, self.cut.frame
+        begin = parse_seconds(source.get("start") or f"{origin}s")
+        on_clip = begin - parse_seconds(source.get("offset"))      # clip clock -> the asset's
+        first = parse_seconds(el.get("start")) + on_clip
+        last = first + parse_seconds(el.get("duration"))
+        # With no start written, the picture's own clock may begin at 0 or at its timecode.
+        inside = (ZERO,) if source.get("start") else (ZERO, origin)
+        sound = []
+        for node, shifts in ((el, (on_clip,)), (source, inside)):
+            for a in node:
+                if a.tag != "audio" or a is source or a.get("ref") != source.get("ref") or a.get("lane", "0")[:1] not in "0-":
+                    continue
+                at = parse_seconds(a.get("start") or f"{origin}s")
+                step = any(abs(at - parse_seconds(a.get("offset")) - shift) < frame for shift in shifts)
+                end = at + parse_seconds(a.get("duration")) if a.get("duration") else last
+                if step and at < first + frame and end > last - frame:
+                    sound.append(a)
+        return source, sound
 
     def _hanging(self, el: ET.Element, sound: Iterable[ET.Element] = (), window: Optional[Range] = None) -> None:
         """Clips connected to this one: each compared off the main storyline.
-        ``window`` is the part of this element that shows, on its own clock."""
+        ``window`` is the part of this element's clock that shows, when it is
+        inside a clip. Without one a connected clip plays in full, past the
+        end of what it hangs on, as Final Cut plays it."""
         if el.tag == "sync-clip":
             return  # its lanes are its own content, covered as unread
         if el.tag == "clip":
-            content = next((c for t in (("video", "asset-clip"), ("audio",)) for c in el
-                            if c.tag in t and not _on_lane(c)), None)
-            sound = self._own_sound(el, content) if content is not None else ()
+            sound = self._content(el)[1]
         for child in el:
             if not _on_lane(child) or child in sound:
                 continue
-            if window is not None and child.tag not in ("spine", "storyline"):
-                at = parse_seconds(child.get("offset"))
-                self.clip(child, None, (window[0] - at, window[1] - at))
-                continue
-            if child.tag in ("spine", "storyline"):
-                for item in child:
-                    self.clip(item, None)
-            else:
-                self.clip(child, None)
+            at = parse_seconds(child.get("offset"))
+            for item in child if child.tag in ("spine", "storyline") else (child,):
+                if item.tag == "transition":
+                    continue
+                self.clip(item, None, None if window is None else (window[0] - at, window[1] - at))
+                at += parse_seconds(item.get("duration"))
 
     def read(self, root: ET.Element) -> Cut:
         projects = list(root.iter("project"))
@@ -514,10 +540,17 @@ def compare_file(rough: Cut, finished: Cut, path: str, quiet: Optional[list[Rang
     # not the rough cut had already taken the pauses out of it.
     missing = subtract(subtract(stretches, now), merge(unknown + out.lifted))
     for r in _at_least_a_frame(missing, frame):
-        if quiet is not None and is_pause(r, quiet):
-            out.trims.append(r)
-        elif total(within(was, r)) >= frame:
-            out.taken_out.append(r)
+        this_edit = within(was, r)
+        if quiet is None or not is_pause(r, quiet):
+            if total(this_edit) >= frame:
+                out.taken_out.append(r)
+            continue
+        # A pause the rough cut had already taken out must not hide speech
+        # this edit removed beside it: each new piece has to be quiet itself,
+        # but for less than a word.
+        said = [p for p in this_edit if not is_pause(p, quiet) and p[1] - p[0] - total(within(quiet, p)) >= MIN_PAUSE]
+        out.taken_out += said
+        out.trims += _at_least_a_frame(subtract([r], said), frame)
     out.brought_in = [r for r in back if quiet is None or not is_pause(r, quiet)]
     if quiet is None:
         return out
@@ -536,14 +569,14 @@ def compare_file(rough: Cut, finished: Cut, path: str, quiet: Optional[list[Rang
             change = "put back"
         elif total(_at_least_a_frame(subtract(before, after), frame)):
             change = "moved cut"
-        shared = max(within(out.trims, run), default=None, key=lambda t: t[1] - t[0])
         lead = tail = None
-        if shared is not None:
-            # The whole trim, which may run past the pause into the speech.
-            cut_here = next(t for t in out.trims[max(0, bisect_left(out.trims, shared) - 1):]
-                            if t[0] <= shared[0] and shared[1] <= t[1])
-            lead = None if run[0] in ends else cut_here[0] - run[0]
-            tail = None if run[1] in ends else run[1] - cut_here[1]
+        near = out.trims[max(0, bisect_left(out.trims, run) - 1):bisect_left(out.trims, (run[1], run[1]))]
+        cuts_here = [t for t in near if t[1] > run[0]]
+        if cuts_here:
+            # The whole trims, which may run past the pause into the speech.
+            # With more than one, the air by the speech is outside the first and the last.
+            lead = None if run[0] in ends else cuts_here[0][0] - run[0]
+            tail = None if run[1] in ends else run[1] - cuts_here[-1][1]
         out.pauses.append(Pause(*run, kept_was, kept_now, change, lead, tail))
     return out
 
@@ -569,49 +602,75 @@ def find_moves(rough: Cut, finished: Cut) -> list[Move]:
         while i >= 0 and reach[f.file][i] > f.start:
             hits.append(index[f.file][i])
             i -= 1
-        for r in reversed(hits):
-            both = (max(f.start, r.start), min(f.end, r.end))
-            for a, b in subtract([both], unknown.get(f.file, [])):
-                if b - a >= finished.frame:
-                    atoms.append((r.at + a - r.start, Piece(f.file, a, b, f.name)))
-    # Runs that already follow each other move as one.
-    rank = {at: i for i, at in enumerate(sorted({at for at, _ in atoms}))}
-    runs: list[list] = []
-    last = None
-    seen = set()
-    for at, atom in atoms:
-        if at in seen:
-            continue  # the same source used twice has one place in the rough cut
-        seen.add(at)
-        if last is not None and rank[at] == last + 1:
-            runs[-1][1].append(atom)
-        else:
-            runs.append([rank[at], [atom]])
-        last = rank[at]
-    weights = [sum((m.end - m.start for m in r[1]), ZERO) for r in runs]
-    best: list[Fraction] = []
-    link: list[Optional[int]] = []
-    for i, (key, _) in enumerate(runs):
-        j = max((j for j in range(i) if runs[j][0] < key), key=lambda j: best[j], default=None)
-        best.append(weights[i] + (best[j] if j is not None else ZERO))
-        link.append(j)
-    stay = set()
-    i = max(range(len(runs)), key=lambda i: best[i], default=None)
-    while i is not None:
-        stay.add(i)
-        i = link[i]
-    kept = sorted(stay)
-    moves = []
-    for i, (key, members) in enumerate(runs):
-        if i in stay:
+        # Split wherever a rough clip starts or stops, so each part has whole places in it.
+        marks = sorted({max(f.start, r.start) for r in hits} | {min(f.end, r.end) for r in hits})
+        for part in zip(marks, marks[1:]):
+            for a, b in subtract([part], unknown.get(f.file, [])):
+                places = sorted(r.at + a - r.start for r in hits if r.start <= a and b <= r.end)
+                if places and b - a >= finished.frame:
+                    atoms.append((places, Piece(f.file, a, b, f.name)))
+    chain = _longest_in_order(atoms)
+    used = merge((at, at + p.end - p.start) for i, at in chain.items() for p in (atoms[i][1],))
+    placed: list[tuple[Fraction, Piece, bool]] = []       # in finished order: (rough place, source, stays)
+    for i, (places, piece) in enumerate(atoms):
+        length = piece.end - piece.start
+        # Source the rough cut played as often as it is used already has no
+        # place left there: it was repeated, not moved.
+        at = chain.get(i, next((t for t in places if total(within(used, (t, t + length))) < finished.frame), None))
+        if at is None:
             continue
-        follows = kept[bisect_left(kept, i):]
-        earlier = bool(follows) and runs[follows[0]][0] < key
-        parts: list[tuple[str, Fraction, Fraction]] = []
-        for m in members:
-            if parts and parts[-1][0] == m.file and parts[-1][2] == m.start:
-                parts[-1] = (m.file, parts[-1][1], m.end)
-            else:
-                parts.append((m.file, m.start, m.end))
-        moves.append(Move(members[0].name, tuple(parts), earlier))
+        if i not in chain:
+            used = merge(used + [(at, at + length)])
+        placed.append((at, piece, i in chain))
+    rank = {at: i for i, at in enumerate(sorted(at for at, _, _ in placed))}
+    # The rough place of the next source that stayed, for each one.
+    ahead: list[Optional[Fraction]] = [None] * len(placed)
+    following = None
+    for i in range(len(placed) - 1, -1, -1):
+        ahead[i] = following
+        if placed[i][2]:
+            following = placed[i][0]
+    moves: list[Move] = []
+    last = None        # rank of the source just before, when it moved too
+    for (at, piece, stays), after in zip(placed, ahead):
+        if stays:
+            last = None
+            continue
+        part = (piece.file, piece.start, piece.end)
+        if last is None or rank[at] != last + 1:
+            moves.append(Move(piece.name, (part,), after is not None and after < at))
+        else:
+            parts = moves[-1].parts
+            touching = parts[-1][0] == part[0] and parts[-1][2] == part[1]
+            joined = parts[:-1] + ((part[0], parts[-1][1], part[2]),) if touching else parts + (part,)
+            moves[-1] = Move(moves[-1].name, joined, moves[-1].earlier)
+        last = rank[at]
     return moves
+
+
+def _longest_in_order(atoms: list[tuple[list[Fraction], Piece]]) -> dict[int, Fraction]:
+    """The most source that plays in the rough cut's order: atom -> its place
+    in the rough cut. Source used more than once there may take any of its
+    places, each only once, so a cut compared with itself is all in order."""
+    ends: list[Fraction] = []          # where a chain ends in the rough cut, and
+    best: list[tuple] = []             # its (weight, atom, place, chain before), both rising
+    for i, (places, piece) in enumerate(atoms):
+        length = piece.end - piece.start
+        found = []
+        for at in places:
+            j = bisect_right(ends, at) - 1
+            before = best[j] if j >= 0 else None
+            found.append((at + length, ((before[0] if before else ZERO) + length, i, at, before)))
+        for end, node in found:
+            j = bisect_left(ends, end)
+            if (j and best[j - 1][0] >= node[0]) or (j < len(ends) and ends[j] == end and best[j][0] >= node[0]):
+                continue
+            k = j
+            while k < len(ends) and best[k][0] <= node[0]:
+                k += 1
+            ends[j:k], best[j:k] = [end], [node]
+    chain, node = {}, best[-1] if best else None
+    while node:
+        chain[node[1]] = node[2]
+        node = node[3]
+    return chain

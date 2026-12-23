@@ -301,6 +301,7 @@ class Proposal:
     then: Optional[Score] = None
     fitted: Optional[Fraction] = None
     left_alone: dict[str, Fraction] = field(default_factory=dict)
+    not_searched: tuple = ()       # noise levels left out so that the test is fair
 
 
 def propose(samples: list[Sample], current: Settings) -> Proposal:
@@ -325,10 +326,12 @@ def propose(samples: list[Sample], current: Settings) -> Proposal:
         out.why = "You put every pause back. No setting does that: leave silence removal off for this kind of edit."
         return out
     by_cut = cuts >= MIN_CUTS_APART
+    searched = sorted({*map(Fraction, LEVELS), current.noise_db})
     table = _Table(
-        used, sorted({*map(Fraction, LEVELS), current.noise_db}), {*LENGTHS, current.min_silence},
+        used, searched, {*LENGTHS, current.min_silence},
         sorted({*PADDINGS, current.padding}), by_cut)
     every = range(table.folds)
+    out.not_searched = tuple(level for level in searched if level not in table.levels)
     if not table.levels:
         out.why = ("These pauses cannot be split into some to choose from and some to test on, so no score would "
                    f"be fair. Finished cuts needed: {MIN_CUTS_APART} or more.")

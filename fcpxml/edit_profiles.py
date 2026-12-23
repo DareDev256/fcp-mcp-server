@@ -65,9 +65,8 @@ def _make_private(path: Path) -> None:
     """Create a folder at mode 700. One that is already there keeps the mode
     its owner gave it: FCP_MCP_PROFILES may point at a shared folder."""
     new = [p for p in (path, *path.parents) if not p.exists()]
-    path.mkdir(parents=True, exist_ok=True)
-    for p in new:
-        os.chmod(p, 0o700)
+    for p in reversed(new):
+        p.mkdir(mode=0o700, exist_ok=True)      # never open to others, not even for a moment
 
 
 def _file(name: Any, create: bool = False) -> Path:
@@ -126,20 +125,26 @@ def save(name: Any, settings: dict, note: str = "", replace: bool = False) -> tu
                          "the old one is moved aside, not erased.")
     body = json.dumps({"settings": settings, "note": note, "saved": time.strftime("%Y-%m-%d %H:%M")}, indent=2)
     draft = path.with_name(f".{path.stem}.{os.getpid()}.{time.time_ns()}")
-    with os.fdopen(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
-        fh.write(body + "\n")
-    os.chmod(draft, 0o600)
-    moved = _set_aside(path) if path.exists() else None
+    _write_private(draft, (body + "\n").encode())
+    aside = None
+    if path.exists():
+        # A copy goes aside first and the new one lands on top, so the name always has a whole profile.
+        aside = _aside(path)
+        _write_private(aside, path.read_bytes())
     os.replace(draft, path)
-    return _read(path), moved
+    return _read(path), aside
 
 
-def _set_aside(path: Path) -> Path:
-    aside = path.parent / "deleted"
-    _make_private(aside)
-    target = aside / f"{path.stem}-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}.json"
-    os.rename(path, target)
-    return target
+def _write_private(path: Path, data: bytes) -> None:
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+        fh.write(data)
+
+
+def _aside(path: Path) -> Path:
+    """A free name for this profile in ``deleted/``."""
+    _make_private(path.parent / "deleted")
+    stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}"
+    return path.parent / "deleted" / f"{path.stem}-{stamp}.json"
 
 
 def delete(name: Any) -> Path:
@@ -147,7 +152,9 @@ def delete(name: Any) -> Path:
     path = _file(name)
     if not path.is_file():
         load(name)  # raises, naming the ones there are
-    return _set_aside(path)
+    target = _aside(path)
+    os.rename(path, target)
+    return target
 
 
 def settings_for(arguments: dict, keys: tuple[str, ...]) -> tuple[dict[str, float], str]:
