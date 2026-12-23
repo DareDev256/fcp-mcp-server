@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+Minor release: three new operations (123 in the same 15 groups). Safe to take mid-cut: no existing operation
+changes its output.
+
+### Added
+- **What changed since you approved.** Say a cut is approved and `organize.approve` records the file and its sha256;
+  no file changes. Later `diagnose.changes_since` compares any newer cut with that version, one plain sentence per
+  change: trims, speed, moves, markers, titles, roles, transitions and more. The same change is always said the same
+  way. A clip that only slid along is counted, not listed, and whatever differs but is not judged is named. It refuses
+  when the approved file has been saved over. Pass `baseline` to compare any two files, or `format: "json"` for the
+  `fcp-changes/1` document other programs can read.
+- **One page per run.** `organize.receipt` shows what was asked, each step, what changed, fresh checks, and the exact
+  call that undoes each step. `write: true` saves it as one HTML file beside the project.
+- The idea of comparing with an approved version was seen in Cutline (AGPL). Its code was not opened or used.
+
 ## [0.47.0] - 2026-12-23
 
 Minor release: four new operations (120 in the same 15 groups). Safe to take mid-cut: no existing operation

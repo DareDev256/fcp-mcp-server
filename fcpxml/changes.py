@@ -1484,6 +1484,10 @@ _COUNTED = {
 }
 
 
+def _gaps_in(changes: list[_Change]) -> Counter:
+    return Counter(c.kind for c in changes if getattr(c.b or c.a, "kind", "") == "gap")
+
+
 def _summary(changes: list[_Change], not_compared: list[str], slid: int) -> str:
     left_out = f"; not compared: {', '.join(not_compared)}" if not_compared else ""
     only_slid = f"; {plural(slid, 'clip')} only slid along" if slid else ""
@@ -1491,10 +1495,10 @@ def _summary(changes: list[_Change], not_compared: list[str], slid: int) -> str:
         if not_compared:
             return f"no change found in what was compared{only_slid}{left_out}"
         return "no change: the two cuts are identical"
-    gaps = Counter(c.kind for c in changes if getattr(c.b or c.a, "kind", "") == "gap")
-    counts = Counter(c.kind for c in changes)
-    renamed = sum(c.facts.get("what") == "name" for c in changes)
-    counts["title_changed"] -= renamed
+    names = [c for c in changes if c.facts.get("what") == "name"]
+    changed = [c for c in changes if c.facts.get("what") != "name"]
+    gaps, renamed_gaps = _gaps_in(changed), _gaps_in(names)
+    counts = Counter(c.kind for c in changed)
     parts = []
     for kind in KINDS:
         if kind == "format":
@@ -1506,8 +1510,9 @@ def _summary(changes: list[_Change], not_compared: list[str], slid: int) -> str:
             parts.append(f"{plural(counts[kind] - gap, word)} {verb}")
         if gap:
             parts.append(f"{plural(gap, 'gap')} {verb}")
-        if kind == "title_changed" and renamed:
-            parts.append(f"{plural(renamed, 'clip')} renamed")
+        if kind == "title_changed":
+            gap = renamed_gaps[kind]
+            parts += [f"{plural(n, word)} renamed" for n, word in ((len(names) - gap, "clip"), (gap, "gap")) if n]
     return f"{plural(len(changes), 'change')}: {', '.join(parts)}{only_slid}{left_out}"
 
 

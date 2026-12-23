@@ -145,7 +145,7 @@ runs on a managed Mac and survives an FCP update.
 ```
 fcp-mcp-server/           ~15.7k lines Python
 ├── server.py              MCP entry point — 15 grouped tools advertised by default
-│                          (TOOL_GROUPS), dispatching into 120 handlers
+│                          (TOOL_GROUPS), dispatching into 123 handlers
 │                          (TOOL_HANDLERS); 5 prompts, resource discovery.
 │                          FCP_MCP_LEGACY_TOOLS=1 re-advertises the flat tools.
 │                          Binds itself to tools/ via bind_server() — group modules

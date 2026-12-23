@@ -425,3 +425,26 @@ def test_random_speed_maps_mirror_and_match_their_own_clip(tmp_path):
         out = both_ways(tmp_path, some(), some())
         assert {c["clip"] for c in out["changes"]} <= {"One"}
         assert not {"added", "removed"} & {c["kind"] for c in out["changes"]}
+
+
+# -- second review ------------------------------------------------------------
+
+def test_a_renamed_gap_is_counted_once_and_as_a_gap(tmp_path):
+    def cut(gap, name):
+        return doc(clip(name) + f'<gap name="{gap}" start="3600s" duration="2s"/>' + clip("Two", "a2"))
+    out = both_ways(tmp_path, cut("Gap", "One"), cut("Pause", "One"))
+    assert out["summary"] == "1 change: 1 gap renamed"
+    out = both_ways(tmp_path, cut("Gap", "One"), cut("Pause", "Uno"))
+    assert out["summary"] == "2 changes: 1 clip renamed, 1 gap renamed"
+
+
+def test_the_marker_on_the_second_half_of_a_bladed_slow_clip_stayed(tmp_path):
+    """A retimed clip's start and its markers are on its own slowed clock
+    (docs/retiming.md), so 13 s is on the piece that starts at 10 s."""
+    slow = ('<timeMap><timept time="0s" value="0s" interp="linear"/>'
+            '<timept time="20s" value="10s" interp="linear"/></timeMap>')
+    mark = '<marker start="13s" duration="1/24s" value="Hit"/>'
+    a = doc(clip(start="0s", length="20s", inner=slow + mark), asset_start="0s")
+    b = doc(clip(start="0s", length="10s", inner=slow) + clip(start="10s", length="10s", inner=slow + mark),
+            asset_start="0s")
+    assert sorted(c["kind"] for c in both_ways(tmp_path, a, b)["changes"]) == ["added", "trimmed"]
