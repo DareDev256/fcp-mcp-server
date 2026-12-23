@@ -65,7 +65,7 @@ from fcpxml.models import (
     Timecode,
 )
 from fcpxml.parser import FCPXMLParser
-from fcpxml.rational import fcp_frame_rate_name
+from fcpxml.rational import fcp_frame_rate_name, rational_fps
 from fcpxml.rough_cut import RoughCutGenerator
 from fcpxml.transcribe import transcribe  # noqa: F401  (patched by tests; see above)
 from fcpxml.words import plural
@@ -656,6 +656,7 @@ class _NoTimelineError(Exception):
 def _resolve_io_paths(
     arguments: dict,
     suffix: str = "_modified",
+    flat: str = "",
 ) -> tuple[str, str]:
     """Validate input filepath and resolve the output path.
 
@@ -669,6 +670,8 @@ def _resolve_io_paths(
             contain ``output_path``).
         suffix: Default output filename suffix when ``output_path`` is
             not provided (e.g. ``"_modified"``, ``"_beats"``).
+        flat: For a handler that writes one file, never a bundle: the
+            extension its default output takes when the input is a bundle.
 
     Returns:
         ``(filepath, output_path)`` tuple with both paths validated.
@@ -683,6 +686,10 @@ def _resolve_io_paths(
         arguments.get("output_path") or generate_output_path(filepath, suffix),
         anchor_dir=anchor,
     )
+    if flat and output_path.lower().endswith(".fcpxmld"):
+        if arguments.get("output_path"):
+            raise ValueError(f"This writes one file, not a bundle: end output_path in {flat}, not .fcpxmld")
+        output_path = str(Path(output_path).with_suffix(flat))
     return filepath, output_path
 
 
@@ -724,7 +731,7 @@ def _setup_generator(
     Returns:
         ``(filepath, output_path, generator)`` tuple.
     """
-    filepath, output_path = _resolve_io_paths(arguments, suffix)
+    filepath, output_path = _resolve_io_paths(arguments, suffix, flat=".fcpxml")
     generator = RoughCutGenerator(filepath)
     return filepath, output_path, generator
 
@@ -2146,6 +2153,12 @@ async def list_tools() -> list[Tool]:
 # ============================================================================
 
 
+def _whole_frames(seconds: Fraction, fps: float) -> int:
+    """Whole frames in an exact duration. ``int(seconds * fps)`` on floats read
+    a 15-frame clip as 14 at 29.97, and a 29-frame one as 28 at 25."""
+    return int(seconds * rational_fps(fps))
+
+
 def _detect_flash_frames(
     tl: Any, *, critical_threshold: int = 2, warning_threshold: int = 6,
 ) -> list:
@@ -2167,8 +2180,9 @@ def _detect_flash_frames(
     origin = tl.origin_seconds
     flash_frames: list[FlashFrame] = []
 
-    def consider(name: str, duration_seconds: float, start: Timecode) -> None:
-        duration_frames = int(duration_seconds * fps)
+    def consider(name: str, duration: Timecode, start: Timecode) -> None:
+        duration_seconds = duration.seconds
+        duration_frames = _whole_frames(duration._exact_seconds, fps)
         if duration_frames >= warning_threshold:
             return
         severity = (
@@ -2199,7 +2213,7 @@ def _detect_flash_frames(
     # a disabled clip (enabled="0") is in no picture, so it cannot flash
     for clip in tl.clips:
         if getattr(clip, 'enabled', True):
-            consider(clip.name, clip.duration_seconds, relative(clip.start))
+            consider(clip.name, clip.duration, relative(clip.start))
     for connected in getattr(tl, 'connected_clips', []) or []:
         if not getattr(connected, 'enabled', True):
             continue
@@ -2214,7 +2228,7 @@ def _detect_flash_frames(
             position = resolved
         else:
             position = relative(connected.offset or Timecode(frames=0, frame_rate=fps))
-        consider(connected.name, connected.duration_seconds, position)
+        consider(connected.name, connected.duration, position)
 
     return flash_frames
 
@@ -2226,18 +2240,17 @@ def _detect_gaps(tl: Any, *, min_gap_frames: int = 1) -> list:
     and ``handle_validate_timeline``.
     """
     fps = tl.frame_rate
-    min_gap_seconds = min_gap_frames / fps
     gaps: list[GapInfo] = []
     sorted_clips = sorted(tl.clips, key=lambda c: c.start.seconds)
     for i in range(len(sorted_clips) - 1):
-        current_end = sorted_clips[i].end.seconds
-        next_start = sorted_clips[i + 1].start.seconds
-        gap_duration = next_start - current_end
-        if gap_duration >= min_gap_seconds:
+        current_end = sorted_clips[i].end._exact_seconds
+        gap_duration = sorted_clips[i + 1].start._exact_seconds - current_end
+        gap_frames = _whole_frames(gap_duration, fps)
+        if gap_duration > 0 and gap_frames >= min_gap_frames:
             gaps.append(GapInfo(
-                start=Timecode(frames=int(current_end * fps), frame_rate=fps),
-                duration_frames=int(gap_duration * fps),
-                duration_seconds=gap_duration,
+                start=Timecode(frames=_whole_frames(current_end, fps), frame_rate=fps),
+                duration_frames=gap_frames,
+                duration_seconds=float(gap_duration),
                 previous_clip=sorted_clips[i].name,
                 next_clip=sorted_clips[i + 1].name,
             ))
@@ -3778,7 +3791,7 @@ async def handle_snap_to_beats(arguments: dict) -> Sequence[TextContent]:
 
         if best_marker is not None and best_distance > 0.001:
             shift = best_marker - cut_seconds
-            shift_frames = int(shift * fps)
+            shift_frames = round(shift * rational_fps(fps))
 
             prev_clip = clips_list[i - 1]
             prev_dur = modifier._parse_time(prev_clip.get('duration', '0s'))
@@ -4109,7 +4122,9 @@ async def handle_list_roles(arguments: dict) -> Sequence[TextContent]:
     for cc in tl.connected_clips:
         if cc.role:
             # Determine type from clip_type
-            if cc.clip_type in ('audio', 'audio-clip'):
+            # The sound a <clip> plays gives it its role (see played_by).
+            half = cc.media.src_enable if cc.media else ''
+            if cc.clip_type in ('audio', 'audio-clip') or half == 'audio' or (cc.clip_type == 'clip' and half == 'all'):
                 audio_roles[cc.role] = audio_roles.get(cc.role, 0) + 1
             else:
                 video_roles[cc.role] = video_roles.get(cc.role, 0) + 1
@@ -4180,12 +4195,19 @@ async def handle_filter_by_role(arguments: dict) -> Sequence[TextContent]:
 async def handle_export_role_stems(arguments: dict) -> Sequence[TextContent]:
     project, tl = _require_timeline(arguments["filepath"])
 
+    def silent(clip) -> bool:
+        return bool(clip.media) and clip.media.src_enable == 'video'
+
     stems: dict[str, list] = {}
     for clip in tl.clips:
+        if silent(clip):
+            continue
         role = clip.audio_role or "unassigned"
         stems.setdefault(role, []).append(clip)
 
     for cc in tl.connected_clips:
+        if silent(cc):
+            continue
         role = cc.role or "unassigned"
         stems.setdefault(role, []).append(cc)
 

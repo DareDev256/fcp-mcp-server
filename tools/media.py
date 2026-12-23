@@ -34,6 +34,7 @@ from fcpxml.media_intel import (
     media_src_to_path,
 )
 from fcpxml.models import TimeValue
+from fcpxml.rational import rational_fps, tick_timebase
 from fcpxml.transcribe import (
     BACKENDS,
     DEFAULT_FILLERS,
@@ -170,6 +171,20 @@ async def handle_detect_media_silence(arguments: dict) -> Sequence[TextContent]:
     return srv._text_result(result)
 
 
+def _frame_time(seconds: float, fps: float) -> TimeValue:
+    """The time of the frame nearest *seconds*, exact at *fps*.
+
+    Every cut found by listening (silence, words) goes through here. The
+    detector's float only picks WHICH frame; the frame's time is that count
+    times the rate's own frame length (1001/30000s at 29.97). Until this was
+    one function, each caller multiplied by ``round(2400 / fps)`` ticks: 80 at
+    29.97, where a frame is 80.08, so a cut ten minutes in landed 0.6s early.
+    Integer rates keep 2400 ticks a second, so their output does not move.
+    """
+    ticks_per_second, ticks_per_frame = tick_timebase(fps)
+    return TimeValue(round(seconds * rational_fps(fps)) * ticks_per_frame, ticks_per_second)
+
+
 async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
     noise_db = float(arguments.get("noise_db", -30.0))
@@ -185,11 +200,6 @@ async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
     filepath, output_path, modifier = srv._setup_modifier(arguments, "_silence_removed")
     clip_filter = arguments.get("clip_name")
     fps = modifier._detect_fps()
-
-    def to_frame_timevalue(seconds: float) -> TimeValue:
-        # Snap cut boundaries to the frame grid in the 2400-tick timebase so
-        # output stays frame-aligned and DTD-friendly.
-        return TimeValue(int(round(seconds * fps) * round(2400 / fps)), 2400)
 
     max_media_probes = 100
     cuts_made: list[tuple[str, int, float]] = []
@@ -227,7 +237,7 @@ async def handle_remove_media_silence(arguments: dict) -> Sequence[TextContent]:
             cut_start = max(sil_start, clip_source_start) - clip_source_start + padding
             cut_end = min(sil_end, clip_source_start + clip_duration) - clip_source_start - padding
             if cut_end > cut_start:
-                cut_ranges.append((to_frame_timevalue(cut_start), to_frame_timevalue(cut_end)))
+                cut_ranges.append((_frame_time(cut_start, fps), _frame_time(cut_end, fps)))
         if not cut_ranges:
             continue
         removed = modifier.cut_clip_ranges(el, cut_ranges)
@@ -420,11 +430,6 @@ def _cut_transcript_spans(modifier, clip_filter, model, language, padding, spans
     (keep_only), snapped to the frame grid, and cut with ripple.
     """
     fps = modifier._detect_fps()
-    tick = round(2400 / fps)
-
-    def to_frame(seconds: float) -> TimeValue:
-        return TimeValue(int(round(seconds * fps) * tick), 2400)
-
     cache: dict[str, tuple] = {}
     cuts_made: list[tuple[str, int, float]] = []
     skipped: list[tuple[str, str]] = []
@@ -473,7 +478,7 @@ def _cut_transcript_spans(modifier, clip_filter, model, language, padding, spans
         else:
             cut_source = clamped
         cut_ranges = [
-            (to_frame(s - clip_source_start), to_frame(e - clip_source_start))
+            (_frame_time(s - clip_source_start, fps), _frame_time(e - clip_source_start, fps))
             for s, e in cut_source
         ]
         cut_ranges = [(a, b) for a, b in cut_ranges if b > a]

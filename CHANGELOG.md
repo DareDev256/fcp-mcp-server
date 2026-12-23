@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+Minor release: no new operations. Cuts made at 23.98, 29.97 and 59.94, and previews and exports of a clip whose
+sound was detached, come out different, because they were wrong. If you are mid-cut, take it before your next one.
+
+### Fixed
+- **Silence, transcript and filler-word cuts were early at 23.98, 29.97 and 59.94.** `remove_media_silence` (since
+  0.11.0), `edit_by_transcript` and `remove_filler_words` (since 0.13.0) placed every cut 0.1% too close to the start
+  of its clip: 0.6 s early ten minutes in. They now land on the nearest frame. If you cut a project at one of these
+  rates with them, cut it again from the original. Output at 24, 25, 30, 50 and 60 does not change.
+- **Flash-frame, gap and beat-snap reports** could count one frame too few (a 15-frame clip read as 14 at 29.97).
+  They count exactly now.
+- **Sound detached in Final Cut is found.** `Clip > Detach Audio` in Final Cut Pro 13.0.1 writes a `<clip>` with the
+  media inside it, and every tool read that clip as having no file: `preview_render` showed it black and silent (and
+  said its media was missing), and the counts, exports and stem plan left it out. Picture and sound are now read from
+  inside the clip. 0.44.0 fixed only files that use `srcEnable`, which 13.0.1 does not write for detached sound. A clip
+  that holds two files, or one slipped or retimed inside it, is still named as missing.
+- **`export_fcp7_xml`, `export_resolve_xml` and the rough-cut generators accept a `.fcpxmld` bundle.** They stopped with
+  `IsADirectoryError`. The result is one file (`_fcp7.xml` and `_resolve.fcpxml` by default).
+- **`export_role_stems` leaves out clips that play only their picture**, and `list_roles` counts sound-only connected
+  clips under the audio roles.
 ## [0.45.0] - 2026-12-23
 
 Minor release: two new operations (116 in the same 15 groups). Safe to take mid-cut: no existing operation
