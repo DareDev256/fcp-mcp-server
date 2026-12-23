@@ -133,10 +133,12 @@ def item_duration(item: ET.Element, resources: dict) -> Fraction:
 
 
 def caption_track(role: str) -> tuple[str, str]:
-    """(format, language) of a caption role: ``iTT?captionFormat=ITT.en`` is ("itt", "en")."""
+    """(format, language) of a caption role: ``iTT?captionFormat=ITT.en`` is ("itt", "en").
+
+    A role that names no format is a set of its own, under its own name; no role is ("", "")."""
     _, marker, code = role.lower().partition("captionformat=")
     kind, _, language = code.partition(".")
-    return (kind, language) if marker else ("", "")
+    return (kind, language) if marker else (role.lower(), "")
 
 
 def timeline_cues(sequence: ET.Element, resources: dict) -> list[Cue]:

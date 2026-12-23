@@ -367,6 +367,18 @@ async def test_captions_in_a_role_this_server_does_not_write_are_exported(cached
     assert written.with_suffix(".srt").read_text(encoding="utf-8").count("-->") == 4
 
 
+async def test_two_named_roles_without_a_format_are_two_sets(cached):
+    written = await _generate(cached)
+    tree = ET.parse(written)
+    for number, caption in enumerate(tree.iter("caption")):
+        caption.set("role", "French" if number else "Captions")
+    tree.write(written, encoding="utf-8")
+    reply = await _call("captions_to_srt", written)
+    assert "more than one set of captions (captions, french)" in reply
+    await _call("captions_to_srt", written, format="French")
+    assert written.with_suffix(".srt").read_text(encoding="utf-8").count("-->") == 3
+
+
 async def test_disabled_captions_neither_block_nor_count(cached):
     written = await _generate(cached)
     await _call("transcript_to_captions", written, language="fr")

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-22
+
+Minor release: three new operations (114 in the same 15 groups), and the FCP7 XML and Resolve exports
+of an existing cut come out different, because they were wrong. If you are mid-cut, the `Added` items are
+safe to take now; take the `Fixed` ones before your next export. None of the changed exports has been
+imported into Premiere, Resolve or another NLE yet; they are checked against the files themselves.
+
 ### Added
 - **Install as a plugin in Claude Code or Codex.** `.claude-plugin/marketplace.json` and
   `.agents/plugins/marketplace.json` make this repo a one-plugin marketplace, and `.codex-plugin/plugin.json`
@@ -10,18 +17,14 @@
   section has both commands and the Glama listing.
 - **A Simplified Chinese README** (`README.zh-CN.md`): install, use, what it does, safety and compatibility, for editors
   who read Chinese. The English README stays the full reference.
-
-Fixes to the exports for other editors. None of these outputs has been imported into Premiere,
-Resolve or another NLE yet; they are checked against the files themselves.
-
-### Added
 - **Find and cut retakes from a cached transcript.** `transcript.remove_retakes` shows the timecodes
   for the earlier take and the line it keeps. Pass `apply: true` to ripple the cuts into a new copy,
   with an optional J- or L-cut to overlap the audio at each join. Undo puts the edited copy aside.
 - **Write Final Cut captions from a cached transcript and export them as SRT.**
   `transcript_to_captions` wraps the words at sentence ends and pauses and anchors
   iTT or SRT captions to their clips. `captions_to_srt` writes those captions or
-  Final Cut's own captions with times measured from the start of the timeline.
+  Final Cut's own captions with times measured from the start of the timeline. A second set in a
+  language the project already has is refused, and one `.srt` never mixes two sets.
 
 ### Fixed
 - **Blade cuts keep tight sequences tight.** Removing silence or filler words now checks whether the

@@ -149,7 +149,7 @@ async def handle_captions_to_srt(arguments: dict) -> list:
         raise ValueError("format must be a caption format on the timeline, such as iTT or SRT")
 
     def listed(tracks) -> str:
-        return ", ".join(f"{_FORMATS.get(code.upper(), code)} {tag}" for code, tag in sorted(tracks))
+        return ", ".join(f"{_FORMATS.get(code.upper(), code)} {tag}".strip() for code, tag in sorted(tracks))
 
     cues = captions.timeline_cues(sequence, modifier.resources)
     present = {captions.caption_track(cue.role) for cue in cues} - {("", "")}
@@ -161,7 +161,7 @@ async def handle_captions_to_srt(arguments: dict) -> list:
             f"The timeline has more than one set of captions ({listed(chosen)}). "
             "Pass language, format or both to choose one."
         )
-    # A caption whose role names no format belongs to the only set there is, when nothing was asked for.
+    # A caption with no role belongs to the only set there is, when nothing was asked for.
     asked = language is not None or kind is not None
     cues = [cue for cue in cues
             if (track := captions.caption_track(cue.role)) in chosen or (track == ("", "") and not asked)]

@@ -98,6 +98,18 @@ operation is its `action` (`find.find_footage` is the `find` tool with `"action"
 
 More prompts, and the chain of calls behind each one: [docs/TOOLS.md](docs/TOOLS.md#prompt-cookbook).
 
+## New in 0.43.0
+
+- **Cut the retakes.** `transcript.remove_retakes` finds a line you said twice and shows both takes with their
+  timecodes. Add `apply: true` to cut the earlier one into a new copy, with an optional J- or L-cut at the join.
+- **Captions both ways.** `transcript.transcript_to_captions` puts Final Cut captions on your clips from a
+  transcript. `transcript.captions_to_srt` writes a timeline's captions out as an `.srt`.
+- **Install it as a plugin** in Claude Code or Codex. See [Install](#install).
+- **Export fixes.** FCP7 XML in and out points now count from the start of the file, and the Resolve export keeps
+  compound clips. Export again if you sent either one from a camera file with timecode.
+
+Details in [CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.42.0
 
 A proxy listed before the original no longer stands in for your footage: clips read the original's path, and
@@ -415,7 +427,7 @@ uv run --extra dev pytest tests/ -v    # or: python3 -m pytest tests/ -v
 ruff check . --exclude docs/           # lint, must pass before committing
 ```
 
-3,109 tests across 123 test files on 0.40.0 (`pytest tests/ --collect-only -q` and `ls tests/test_*.py`,
+3,232 tests across 127 test files on 0.43.0 (`pytest tests/ --collect-only -q` and `ls tests/test_*.py`,
 2026-12-09). What they cover, and the mutation checks that prove each instrument can see the failure it
 guards: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md#testing).
 
