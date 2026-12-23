@@ -76,7 +76,8 @@ async def handle_transcript_to_captions(arguments: dict) -> list:
 
     source, modifier, sequence = _project(arguments)
     srv = _common.tools.server_module()
-    existing = sum(caption.get("role", "").lower() == role.lower() for caption in sequence.iter("caption"))
+    existing = sum(captions.caption_track(cue.role)[1] == language.lower()
+                   for cue in captions.timeline_cues(sequence, modifier.resources))
     if existing:
         raise ValueError(
             f"This project already has {plural(existing, 'caption')} in {language!r}. "
@@ -143,17 +144,31 @@ async def handle_captions_to_srt(arguments: dict) -> list:
     language = arguments.get("language")
     if language is not None and not isinstance(language, str):
         raise ValueError("language must be a language tag such as en or fr-CA")
-    languages = sorted({captions.caption_language(caption) for caption in sequence.iter("caption")} - {""})
-    if language is None and len(languages) > 1:
+    kind = arguments.get("format")
+    if kind is not None and not isinstance(kind, str):
+        raise ValueError("format must be a caption format on the timeline, such as iTT or SRT")
+
+    def listed(tracks) -> str:
+        return ", ".join(f"{_FORMATS.get(code.upper(), code)} {tag}" for code, tag in sorted(tracks))
+
+    cues = captions.timeline_cues(sequence, modifier.resources)
+    present = {captions.caption_track(cue.role) for cue in cues} - {("", "")}
+    chosen = {track for track in present
+              if (language is None or track[1] == language.lower())
+              and (kind is None or track[0] == kind.lower())}
+    if len(chosen) > 1:
         raise ValueError(
-            "The timeline has captions in more than one language "
-            f"({', '.join(languages)}). Pass language to choose one."
+            f"The timeline has more than one set of captions ({listed(chosen)}). "
+            "Pass language, format or both to choose one."
         )
-    cues = captions.timeline_cues(sequence, modifier.resources, language)
+    # A caption whose role names no format belongs to the only set there is, when nothing was asked for.
+    asked = language is not None or kind is not None
+    cues = [cue for cue in cues
+            if (track := captions.caption_track(cue.role)) in chosen or (track == ("", "") and not asked)]
     if not cues:
-        wanted = f" in {language!r}; it has {', '.join(languages)}" if language and languages else ""
+        wanted = f" for that choice; it has {listed(present)}" if present else ""
         return _common.text_result(f"No captions found on the timeline{wanted}.")
-    srt = segments_to_srt([cue._asdict() for cue in cues])
+    srt = segments_to_srt([{"start": cue.start, "end": cue.end, "text": cue.text} for cue in cues])
     output = _publish(source, arguments.get("output_path"), source.with_suffix(".srt"),
                       lambda path: path.write_text(srt, encoding="utf-8"))
     return _common.text_result(f"Wrote {plural(len(cues), 'caption')} to {output}")

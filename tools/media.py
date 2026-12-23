@@ -356,6 +356,18 @@ def _cache_satisfies(data: dict, backend: str) -> bool:
     return backend == "local" or is_diarized(data)
 
 
+def _read_transcript_sidecar(path: Path) -> dict | None:
+    if path.is_file():
+        try:
+            with path.open() as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("words"), list):
+                return data
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            pass
+    return None
+
+
 def _load_or_transcribe(
     media_path: str, model: str, language: str | None, backend: str = "local",
 ) -> tuple[dict | None, str]:
@@ -366,15 +378,9 @@ def _load_or_transcribe(
     """
     srv = _common.tools.server_module()
     json_path = _transcript_json_path(media_path)
-    if json_path.is_file():
-        try:
-            with open(json_path) as f:
-                data = json.load(f)
-            if isinstance(data, dict) and isinstance(data.get("words"), list) \
-                    and _cache_satisfies(data, backend):
-                return data, ""
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-            pass  # unreadable cache falls through to re-transcribe
+    data = _read_transcript_sidecar(json_path)
+    if data is not None and _cache_satisfies(data, backend):
+        return data, ""
     ix = _index.Index.open()
     if ix is not None:
         with ix:

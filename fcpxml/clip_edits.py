@@ -505,7 +505,7 @@ def set_split_edit(root: ET.Element, clip_path: str, audio_lead: int = 0, audio_
     if fmt is None or not fmt.get("frameDuration"):
         raise ValueError("The sequence's frameDuration is required")
     frame = _t(fmt.get("frameDuration"))
-    start = _t(clip.get("start"))
+    start = _t(clip.get("start", asset.get("start")))
     lead, lag = audio_lead * frame, audio_lag * frame
     media_start = _t(asset.get("start"))
     before = {"audioStart": clip.get("audioStart"), "audioDuration": clip.get("audioDuration")}

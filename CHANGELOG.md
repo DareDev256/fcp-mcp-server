@@ -15,12 +15,17 @@ Fixes to the exports for other editors. None of these outputs has been imported 
 Resolve or another NLE yet; they are checked against the files themselves.
 
 ### Added
+- **Find and cut retakes from a cached transcript.** `transcript.remove_retakes` shows the timecodes
+  for the earlier take and the line it keeps. Pass `apply: true` to ripple the cuts into a new copy,
+  with an optional J- or L-cut to overlap the audio at each join. Undo puts the edited copy aside.
 - **Write Final Cut captions from a cached transcript and export them as SRT.**
   `transcript_to_captions` wraps the words at sentence ends and pauses and anchors
   iTT or SRT captions to their clips. `captions_to_srt` writes those captions or
   Final Cut's own captions with times measured from the start of the timeline.
 
 ### Fixed
+- **Blade cuts keep tight sequences tight.** Removing silence or filler words now checks whether the
+  sequence ends with its spine before cutting the clip, so the sequence still ends with the spine after the cut.
 - **FCP7 XML `<in>`/`<out>` included the file's start timecode.** A clip 30s into a camera file on a
   01:00:00:00 clock asked for second 3630. They now count from the start of the file; a still starts
   at 0. A start earlier than the file's own is written as 0 and named in the reply.

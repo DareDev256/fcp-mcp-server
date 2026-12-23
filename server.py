@@ -4287,6 +4287,7 @@ from tools.nle import (  # noqa: E402
     handle_list_templates,
     handle_relink_media,
 )
+from tools.retakes import handle_remove_retakes  # noqa: E402
 from tools.retime import (  # noqa: E402
     handle_list_speed_points,
     handle_reset_speed,
@@ -4574,6 +4575,7 @@ TOOL_HANDLERS = {
     "transcribe_media": handle_transcribe_media,
     "edit_by_transcript": handle_edit_by_transcript,
     "remove_filler_words": handle_remove_filler_words,
+    "remove_retakes": handle_remove_retakes,
     "transcript_pack": handle_transcript_pack,
     "transcript_to_captions": handle_transcript_to_captions,
     "captions_to_srt": handle_captions_to_srt,
@@ -4612,10 +4614,7 @@ TOOL_HANDLERS = {
 
 TOOL_GROUPS: dict[str, dict] = {
     "inspect": {
-        "description": (
-            "Read a timeline or project without changing it. Use this first to "
-            "understand what you are working with."
-        ),
+        "description": "Read a timeline or project without changing it. Use this first.",
         "actions": [
             "list_projects", "analyze_timeline", "analyze_pacing", "list_clips",
             "list_markers", "list_roles", "list_keywords", "list_effects",
@@ -4674,9 +4673,10 @@ TOOL_GROUPS: dict[str, dict] = {
         ],
     },
     "transcript": {
-        "description": "Transcribe, edit by speech, and caption.",
+        "description": "Transcribe, cut by speech, caption.",
         "actions": [
             "transcribe_media", "edit_by_transcript", "remove_filler_words",
+            "remove_retakes",
             "transcript_pack", "transcript_to_captions", "captions_to_srt",
         ],
     },

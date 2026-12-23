@@ -23,6 +23,7 @@ class Cue(NamedTuple):
     start: Fraction
     end: Fraction
     text: str
+    role: str = ""
 
 
 def _clip_words(words: list[dict], in_point: Fraction, length: Fraction) -> list[Cue]:
@@ -131,14 +132,15 @@ def item_duration(item: ET.Element, resources: dict) -> Fraction:
     return parse_seconds(item.get("duration"))
 
 
-def caption_language(caption: ET.Element) -> str:
-    """The language tag of a caption role such as ``iTT?captionFormat=ITT.en``, or ''."""
-    _, marker, code = (caption.get("role") or "").partition("captionFormat=")
-    return code.partition(".")[2] if marker else ""
+def caption_track(role: str) -> tuple[str, str]:
+    """(format, language) of a caption role: ``iTT?captionFormat=ITT.en`` is ("itt", "en")."""
+    _, marker, code = role.lower().partition("captionformat=")
+    kind, _, language = code.partition(".")
+    return (kind, language) if marker else ("", "")
 
 
-def timeline_cues(sequence: ET.Element, resources: dict, language: str | None = None) -> list[Cue]:
-    """Read inline captions on the project's spine and its attached story elements."""
+def timeline_cues(sequence: ET.Element, resources: dict) -> list[Cue]:
+    """Read the enabled inline captions on the project's spine and its attached story elements."""
     cues: list[Cue] = []
 
     def walk(container: ET.Element, zero: Fraction, cursor: Fraction = Fraction(0)) -> None:
@@ -155,14 +157,12 @@ def timeline_cues(sequence: ET.Element, resources: dict, language: str | None = 
             if child.get("enabled") == "0" or item.get("enabled") == "0":
                 continue
             if item.tag == "caption":
-                if language is not None and caption_language(item).lower() != language.lower():
-                    continue
                 text = "\n".join(
                     line for block in item.findall("text")
                     for line in "".join(block.itertext()).strip().splitlines() if line.strip()
                 )
                 if text and length > 0 and position + length > 0:
-                    cues.append(Cue(max(Fraction(0), position), position + length, text))
+                    cues.append(Cue(max(Fraction(0), position), position + length, text, item.get("role") or ""))
             elif item.tag == "spine":
                 # A secondary spine starts at its anchor and runs from zero.
                 walk(item, position)

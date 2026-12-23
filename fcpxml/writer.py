@@ -1689,8 +1689,9 @@ class FCPXMLModifier:
         self, clip: ET.Element
     ) -> tuple:
         """Return (start, duration, offset) TimeValues for a clip element."""
+        asset = self.resources.get(clip.get('ref'), {})
         return (
-            self._parse_time(clip.get('start', '0s')),
+            self._parse_time(clip.get('start', asset.get('start', '0s'))),
             self._parse_time(clip.get('duration', '0s')),
             self._parse_time(clip.get('offset', '0s')),
         )
@@ -2606,7 +2607,7 @@ class FCPXMLModifier:
         return clip
 
     def _ripple_from_index(
-        self, spine: ET.Element, start_index: int, delta: 'TimeValue'
+        self, spine: ET.Element, start_index: int, delta: 'TimeValue', *, span_before: Optional['TimeValue'] = None,
     ) -> None:
         """Shift the offset of every spine element from *start_index* onward by *delta*.
 
@@ -2617,6 +2618,7 @@ class FCPXMLModifier:
             spine: The primary storyline ``<spine>`` element.
             start_index: First child index to adjust (inclusive).
             delta: Signed time shift (positive = later, negative = earlier).
+            span_before: Original spine span when the caller has already replaced a clip.
         """
         sequence = self._sequence_of(spine)
         # A sequence that ended where its spine ended still does after the
@@ -2625,7 +2627,8 @@ class FCPXMLModifier:
         # "6.33s removed" and wrote a sequence that still said 35 s: the
         # removed time came back as an empty tail. A sequence that declared
         # MORE than its spine (deliberate run-out) is left as it was.
-        tight = sequence is not None and self._spine_span(spine) == self._parse_time(
+        original_span = self._spine_span(spine) if span_before is None else span_before
+        tight = sequence is not None and original_span == self._parse_time(
             sequence.get('duration', '0s'))
         children = list(spine)
         for child in children[start_index:]:
@@ -3124,6 +3127,7 @@ class FCPXMLModifier:
         if not merged:
             return zero
 
+        span_before = self._spine_span(spine)
         # Keep ranges = complement of the merged cuts.
         keeps: List[Tuple[TimeValue, TimeValue]] = []
         cursor = zero
@@ -3152,7 +3156,7 @@ class FCPXMLModifier:
             kept_total = kept_total + seg_duration
 
         removed = clip_duration - kept_total
-        self._ripple_from_index(spine, clip_index + len(new_clips), zero - removed)
+        self._ripple_from_index(spine, clip_index + len(new_clips), zero - removed, span_before=span_before)
 
         # Keep the name index coherent, mirroring delete_clip/split_clip.
         name = clip.get('id') or clip.get('name') or ''
