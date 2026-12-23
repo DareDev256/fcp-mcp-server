@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 from .media_clock import drop_per_minute, smpte_label
 from .media_intel import file_in_point, media_src_to_path
 from .models import MARKER_XML_TAGS, Timeline, timeline_position
-from .parser import FCPXMLParser
+from .parser import FCPXMLParser, played_by
 from .rational import is_ntsc_rate, nominal_fps, rational_fps
 from .safe_xml import safe_parse, serialize_xml
 from .words import plural
@@ -120,7 +120,8 @@ def omitted_from(root: ET.Element, timeline: Timeline, target: str) -> List[str]
                   if e.get('lane') is not None]
     if unwritten:
         lines.append(f"{plural(len(unwritten), 'storyline item')} not written at all: {_named(unwritten)}.")
-    if found := tagged('ref-clip', 'mc-clip', 'sync-clip', 'clip'):
+    # A <clip> read through to its own media is written like any other clip.
+    if found := [e for e in tagged('ref-clip', 'mc-clip', 'sync-clip', 'clip') if played_by(e)[1] is None]:
         lines.append(
             f"{plural(len(found), 'compound, multicam or container clip')}: {_named(found)}. "
             f"Contents are not inlined; each is missing or stands as one clip on the first "

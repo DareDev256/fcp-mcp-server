@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Sound detached in Final Cut is found.** `Clip > Detach Audio` in Final Cut Pro 13.0.1 writes a `<clip>` with the
+  media inside it, and every tool read that clip as having no file: `preview_render` showed it black and silent (and
+  said its media was missing), and the counts, exports and stem plan left it out. Picture and sound are now read from
+  inside the clip. 0.44.0 fixed only files that use `srcEnable`, which 13.0.1 does not write for detached sound. A clip
+  that holds two files, or one slipped or retimed inside it, is still named as missing.
+- **`export_fcp7_xml`, `export_resolve_xml` and the rough-cut generators accept a `.fcpxmld` bundle.** They stopped with
+  `IsADirectoryError`. The result is one file (`_fcp7.xml` and `_resolve.fcpxml` by default).
+- **`export_role_stems` leaves out clips that play only their picture**, and `list_roles` counts sound-only connected
+  clips under the audio roles.
+
 ## [0.44.0] - 2026-12-23
 
 Minor release: no new operations. Previews, counts and exports of a cut with detached or muted sound come out

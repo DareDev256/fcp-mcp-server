@@ -1,4 +1,9 @@
-"""srcEnable: a clip that plays only its picture, or only its sound.
+"""A clip that plays only its picture, or only its sound.
+
+Two ways to write it. FINAL_CUT is what Final Cut Pro 13.0.1 exported on
+2026-12-23 after Clip > Detach Audio (ids and names shortened): the media is
+on the <video> and <audio> inside a <clip>. srcEnable is the DTD's other way;
+13.0.1 dropped it from a file it imported.
 
 Final Cut writes srcEnable="video" on a cutaway connected as video only and on
 a clip whose audio was detached, and srcEnable="audio" on the detached sound.
@@ -35,6 +40,12 @@ WHOLE = '<asset-clip ref="cam" offset="0s" name="Talk" start="0s" duration="4s"/
 DETACHED = """<asset-clip ref="cam" offset="0s" name="Talk" start="0s" duration="4s" srcEnable="video">
 <asset-clip ref="cam" lane="-1" offset="0s" name="Talk" start="0s" duration="4s" srcEnable="audio" audioRole="dialogue"/>
 </asset-clip>"""
+FINAL_CUT = """<clip offset="0s" name="Talk" start="0s" duration="4s" tcFormat="NDF">
+<video ref="cam" offset="0s" start="0s" duration="8s"/>
+<clip lane="-1" offset="0s" name="Talk" start="0s" duration="4s" tcFormat="NDF">
+<gap name="Gap" offset="0s" start="0s" duration="8s">
+<audio ref="cam" lane="-1" offset="0s" start="0s" duration="8s" role="dialogue.dialogue-1" srcCh="1"/>
+</gap></clip></clip>"""
 CUTAWAY = """<asset-clip ref="cam" offset="0s" name="Talk" start="0s" duration="4s" srcEnable="video">
 <asset-clip ref="roll" lane="1" offset="1s" name="Roll" start="0s" duration="2s"{enable}/>
 </asset-clip>"""
@@ -67,8 +78,9 @@ def test_the_parser_reads_which_half_a_clip_plays(cut, enable, picture, sound):
     assert (clip.media.has_video, clip.media.has_audio) == (picture, sound)
 
 
-async def test_a_clip_and_its_detached_sound_are_not_duplicate_frames(cut):
-    report = await _call("diagnose", "validate_timeline", cut(DETACHED))
+@pytest.mark.parametrize("spine", [DETACHED, FINAL_CUT], ids=["srcEnable", "final cut"])
+async def test_a_clip_and_its_detached_sound_are_not_duplicate_frames(cut, spine):
+    report = await _call("diagnose", "validate_timeline", cut(spine))
     assert "Same frames used twice" not in report
     # Nor are two storyline clips where the second is only heard.
     heard = WHOLE + WHOLE.replace('offset="0s"', 'offset="4s" srcEnable="audio"')
@@ -79,8 +91,9 @@ async def test_a_clip_and_its_detached_sound_are_not_duplicate_frames(cut):
     assert "Same frames used twice" in report
 
 
-async def test_inspect_counts_only_the_clips_that_are_heard(cut):
-    report = await _call("inspect", "analyze_timeline", cut(DETACHED))
+@pytest.mark.parametrize("spine", [DETACHED, FINAL_CUT], ids=["srcEnable", "final cut"])
+async def test_inspect_counts_only_the_clips_that_are_heard(cut, spine):
+    report = await _call("inspect", "analyze_timeline", cut(spine))
     assert "**Clips with sound**: 1 of 2" in report
 
 
@@ -93,15 +106,16 @@ async def test_silence_in_a_muted_cutaway_is_not_reported(cut, monkeypatch):
     assert "**Silence Spans Found**: 1" in heard
 
 
-async def test_exports_put_each_half_on_its_own_track(cut):
-    path = cut(DETACHED)
+@pytest.mark.parametrize("spine", [DETACHED, FINAL_CUT], ids=["srcEnable", "final cut"])
+async def test_exports_put_each_half_on_its_own_track(cut, spine):
+    path = cut(spine)
     edl = await _call("deliver", "export_edl", path, confirm_unreviewed=True)
     assert edl.count("FROM CLIP NAME: Talk") == 1
     assert "1 sound-only clip" in edl
 
-    lifted = DETACHED.replace('lane="-1"', 'lane="1"')
-    for name, spine in (("below", DETACHED), ("above", lifted)):
-        source = cut(spine, name)
+    lifted = spine.replace('lane="-1"', 'lane="1"')
+    for name, layout in (("below", spine), ("above", lifted)):
+        source = cut(layout, name)
         out = source.with_name(f"{name}.xml")
         await _call("deliver", "export_fcp7_xml", source, output_path=str(out), confirm_unreviewed=True)
         media = ET.parse(out).find(".//sequence/media")
@@ -118,7 +132,7 @@ async def test_exports_put_each_half_on_its_own_track(cut):
 
     # Detached sound sits on lane -1; the clips beside it keep their own sound,
     # and a storyline clip that is only heard takes no picture track.
-    mixed = cut(DETACHED + '<asset-clip ref="roll" offset="4s" name="Whole" start="0s" duration="2s"/>'
+    mixed = cut(spine + '<asset-clip ref="roll" offset="4s" name="Whole" start="0s" duration="2s"/>'
                 '<asset-clip ref="roll" offset="6s" name="Voice" start="0s" duration="2s" srcEnable="audio"/>',
                 "mixed")
     out = mixed.with_name("mixed.xml")
@@ -232,9 +246,10 @@ def _rendered(path):
 
 
 @needs_ffmpeg
-def test_detached_sound_plays_once_at_its_own_level(cut, tones):
+@pytest.mark.parametrize("spine", [DETACHED, FINAL_CUT], ids=["srcEnable", "final cut"])
+def test_detached_sound_plays_once_at_its_own_level(cut, tones, spine):
     whole = _loudness(_rendered(cut(WHOLE, "whole", **tones)), 2)
-    detached = _loudness(_rendered(cut(DETACHED, "detached", **tones)), 2)
+    detached = _loudness(_rendered(cut(spine, "detached", **tones)), 2)
     assert whole > 0.05
     assert detached == pytest.approx(whole, rel=0.05)
 
@@ -245,3 +260,71 @@ def test_a_cutaway_connected_as_video_only_is_seen_and_not_heard(cut, tones):
     muted = _rendered(cut(CUTAWAY.format(enable=' srcEnable="video"'), "muted", **tones))
     assert _loudness(heard, 1.8) > 0.05
     assert render.probe_audio_duration(str(muted)) is None or _loudness(muted, 1.8) < 0.005
+
+
+def _clips(path):
+    timeline = FCPXMLParser().parse_file(str(path)).timelines[0]
+    return timeline.clips, timeline.connected_clips
+
+
+def test_a_clip_is_read_through_to_the_media_inside_it(cut):
+    (talk,), (sound,) = _clips(cut(FINAL_CUT))
+    assert talk.media_path == sound.media_path != ""
+    assert (talk.media.has_video, talk.media.has_audio, talk.audio_role) == (True, False, "")
+    assert (sound.media.has_video, sound.media.has_audio, sound.role) == (False, True, "dialogue")
+    # Picture and sound both inside: one whole clip. A named subrole is kept.
+    both = FINAL_CUT.split('<clip lane')[0].replace(
+        'duration="8s"/>', 'duration="8s"><audio ref="cam" lane="-1" offset="0s" start="0s" '
+        'duration="8s" role="dialogue.Host"/></video></clip>')
+    (whole,), rest = _clips(cut(both, "both"))
+    assert rest == [] and whole.media_path and whole.audio_role == "dialogue.Host"
+    assert whole.media.has_video and whole.media.has_audio
+
+
+@pytest.mark.parametrize("change", [
+    ('ref="cam" offset="0s" start="0s"', 'ref="cam" offset="0s" start="2s"'),  # slipped inside its clip
+    ('duration="8s"/>\n<clip lane', 'duration="8s"><timeMap><timept time="0s" value="0s" interp="linear"/>'
+     '<timept time="8s" value="4s" interp="linear"/></timeMap></video>\n<clip lane'),
+    ('duration="8s"/>\n<clip lane', 'duration="8s"><audio ref="roll" offset="0s" lane="-1" duration="8s"/></video>\n<clip lane'),
+    ('duration="8s"/>\n<clip lane', 'duration="8s"/><asset-clip ref="roll" offset="8s" duration="1s"/>\n<clip lane'),
+], ids=["slipped", "retimed", "two files", "a clip after it"])
+def test_what_one_clip_cannot_say_stays_unresolved(cut, change):
+    assert change[0] in FINAL_CUT
+    (talk,), _ = _clips(cut(FINAL_CUT.replace(change[0], change[1], 1)))
+    assert talk.media_path == "" and talk.media is None
+
+
+async def test_roles_and_stems_hold_the_detached_sound(cut):
+    path = cut(FINAL_CUT)
+    roles = await _call("inspect", "list_roles", path)
+    assert "| dialogue | 1 |" in roles.split("## Video Roles")[0]
+    stems = await _call("deliver", "export_role_stems", path, confirm_unreviewed=True)
+    assert "## Dialogue (1 clip" in stems and "Unassigned" not in stems
+
+
+async def test_an_export_names_only_the_containers_it_could_not_read(cut):
+    path = cut(FINAL_CUT)
+    reply = await _call("deliver", "export_fcp7_xml", path, output_path=str(path.with_name("a.xml")),
+                        confirm_unreviewed=True)
+    assert "container clip" not in reply
+    slipped = cut(FINAL_CUT.replace('offset="0s" start="0s" duration="8s"/>', 'offset="0s" start="2s" duration="8s"/>', 1), "slipped")
+    reply = await _call("deliver", "export_fcp7_xml", slipped, output_path=str(path.with_name("b.xml")),
+                        confirm_unreviewed=True)
+    assert "1 compound, multicam or container clip: Talk" in reply
+
+
+async def test_a_bundle_is_exported_like_the_file_inside_it(cut):
+    flat = cut(FINAL_CUT)
+    bundle = flat.with_name("Bundle.fcpxmld")
+    bundle.mkdir()
+    shutil.copy(flat, bundle / "Info.fcpxml")
+    for action, end in (("export_fcp7_xml", "_fcp7.xml"), ("export_resolve_xml", "_resolve.fcpxml")):
+        reply = await _call("deliver", action, bundle, confirm_unreviewed=True)
+        out = bundle.with_name(f"Bundle{end}")
+        assert out.is_file(), reply
+        same = flat.with_name(f"flat{end}")
+        await _call("deliver", action, flat, output_path=str(same), confirm_unreviewed=True)
+        assert out.read_text() == same.read_text()
+        refused = await _call("deliver", action, bundle, output_path=str(flat.with_name("x.fcpxmld")),
+                              confirm_unreviewed=True)
+        assert "not a bundle" in refused and not flat.with_name("x.fcpxmld").exists()

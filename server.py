@@ -656,6 +656,7 @@ class _NoTimelineError(Exception):
 def _resolve_io_paths(
     arguments: dict,
     suffix: str = "_modified",
+    flat: str = "",
 ) -> tuple[str, str]:
     """Validate input filepath and resolve the output path.
 
@@ -669,6 +670,8 @@ def _resolve_io_paths(
             contain ``output_path``).
         suffix: Default output filename suffix when ``output_path`` is
             not provided (e.g. ``"_modified"``, ``"_beats"``).
+        flat: For a handler that writes one file, never a bundle: the
+            extension its default output takes when the input is a bundle.
 
     Returns:
         ``(filepath, output_path)`` tuple with both paths validated.
@@ -683,6 +686,10 @@ def _resolve_io_paths(
         arguments.get("output_path") or generate_output_path(filepath, suffix),
         anchor_dir=anchor,
     )
+    if flat and output_path.lower().endswith(".fcpxmld"):
+        if arguments.get("output_path"):
+            raise ValueError(f"This writes one file, not a bundle: end output_path in {flat}, not .fcpxmld")
+        output_path = str(Path(output_path).with_suffix(flat))
     return filepath, output_path
 
 
@@ -724,7 +731,7 @@ def _setup_generator(
     Returns:
         ``(filepath, output_path, generator)`` tuple.
     """
-    filepath, output_path = _resolve_io_paths(arguments, suffix)
+    filepath, output_path = _resolve_io_paths(arguments, suffix, flat=".fcpxml")
     generator = RoughCutGenerator(filepath)
     return filepath, output_path, generator
 
@@ -4109,7 +4116,7 @@ async def handle_list_roles(arguments: dict) -> Sequence[TextContent]:
     for cc in tl.connected_clips:
         if cc.role:
             # Determine type from clip_type
-            if cc.clip_type in ('audio', 'audio-clip'):
+            if cc.clip_type in ('audio', 'audio-clip') or (cc.media and cc.media.src_enable == 'audio'):
                 audio_roles[cc.role] = audio_roles.get(cc.role, 0) + 1
             else:
                 video_roles[cc.role] = video_roles.get(cc.role, 0) + 1
@@ -4180,12 +4187,19 @@ async def handle_filter_by_role(arguments: dict) -> Sequence[TextContent]:
 async def handle_export_role_stems(arguments: dict) -> Sequence[TextContent]:
     project, tl = _require_timeline(arguments["filepath"])
 
+    def silent(clip) -> bool:
+        return bool(clip.media) and clip.media.src_enable == 'video'
+
     stems: dict[str, list] = {}
     for clip in tl.clips:
+        if silent(clip):
+            continue
         role = clip.audio_role or "unassigned"
         stems.setdefault(role, []).append(clip)
 
     for cc in tl.connected_clips:
+        if silent(cc):
+            continue
         role = cc.role or "unassigned"
         stems.setdefault(role, []).append(cc)
 

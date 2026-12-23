@@ -85,6 +85,52 @@ def original_media_rep(asset: ET.Element) -> Optional[ET.Element]:
     )
 
 
+def played_by(elem: ET.Element) -> tuple:
+    """(the element that names the media *elem* plays, which half it plays).
+
+    Usually *elem* itself. A ``<clip>`` names no media: Final Cut writes one
+    when the picture and the sound of a clip are handled apart (Detach
+    Audio, in 13.0.1: a ``<clip>`` holding only ``<video>``, and on lane -1
+    a ``<clip>`` holding ``<gap><audio/></gap>``), and the media is on the
+    ``<video>`` and ``<audio>`` inside. It is read from there when they all
+    play one asset, in step with the clip's own clock. Anything else (two
+    files, a slipped or retimed half) stays unresolved, as it was: one
+    Clip cannot say it, and a wrong picture is worse than a named gap.
+    Items with a lane directly under the ``<clip>`` are connected clips.
+    """
+    if elem.tag != 'clip' or elem.get('ref'):
+        return elem, None
+    found = []
+
+    def walk(parent: ET.Element, shift: Fraction) -> bool:
+        for child in parent:
+            if child.tag not in ('video', 'audio', 'gap'):
+                if child.tag in _CONNECTED_CLIP_TAGS + _CONNECTED_STORYLINE_TAGS and child.get('lane') is None:
+                    return False
+                continue
+            if parent is elem and child.get('lane') is not None:
+                continue
+            if child.find('timeMap') is not None:
+                return False
+            step = shift + parse_seconds(child.get('start')) - parse_seconds(child.get('offset'))
+            if child.tag != 'gap':
+                if step != 0:
+                    return False
+                found.append(child)
+            if not walk(child, step):
+                return False
+        return True
+
+    try:
+        whole = walk(elem, Fraction(0))
+    except ValueError:
+        whole = False
+    if not whole or len({child.get('ref', '') for child in found}) != 1:
+        return elem, None
+    halves = {child.tag for child in found}
+    return found[0], halves.pop() if len(halves) == 1 else 'all'
+
+
 class FCPXMLParser:
     """Parser for Final Cut Pro FCPXML files. Supports versions 1.8 - 1.14.
 
@@ -276,6 +322,18 @@ class FCPXMLParser:
         source = self.media.get(ref) or self.resources.get(ref) or {}
         return source.get('name') or fallback
 
+    def _audio_role_of(self, elem: ET.Element) -> str:
+        """The clip's audio role: its own, or its ``<audio>`` part's when the
+        media is inside it. Final Cut names a part's default subrole
+        ("dialogue.dialogue-1"); that is the main role."""
+        if elem.get('audioRole'):
+            return elem.get('audioRole')
+        if played_by(elem)[1] in (None, 'video'):
+            return ''
+        role = next((a.get('role') for a in elem.iter('audio') if a.get('role')), '')
+        main, _, part = role.partition('.')
+        return main if part == f'{main}-1' else role
+
     def _media_path_for(self, elem: ET.Element) -> str:
         """Resolve the source media an element refers to.
 
@@ -284,6 +342,7 @@ class FCPXMLParser:
         srcEnable="all|video">``) decides which asset, and with no mc-source
         the first angle is what FCP shows. A caption or title has no media.
         """
+        elem, _ = played_by(elem)
         ref = elem.get('ref', '')
         if not ref:
             return ''
@@ -312,6 +371,8 @@ class FCPXMLParser:
         so it gets None and keeps the old zero-origin reading rather than a
         guessed one.
         """
+        drop_frame = elem.get('tcFormat') == 'DF'
+        elem, half = played_by(elem)
         ref = elem.get('ref', '')
         if not ref or elem.tag in _MEDIA_REF_TAGS:
             return None
@@ -333,7 +394,7 @@ class FCPXMLParser:
         # <video> element's sound is not heard (its audio, when used, is a
         # sibling <audio> element), and an <audio> element has no picture.
         # srcEnable makes the same choice on an <asset-clip>.
-        plays = elem.tag if elem.tag in ('video', 'audio') else elem.get('srcEnable', 'all')
+        plays = half or (elem.tag if elem.tag in ('video', 'audio') else elem.get('srcEnable', 'all'))
         if plays == 'all' and asset.get('soundOnly'):
             plays = 'audio'  # a voiceover or music file has no picture to play
         return MediaRef(
@@ -345,7 +406,7 @@ class FCPXMLParser:
             has_video=bool(asset.get('hasVideo', True)) and plays != 'audio',
             has_audio=bool(asset.get('declaresAudio')) and not still and plays != 'video',
             rate=None if still else fmt.get('declaredRate'),
-            drop_frame=elem.get('tcFormat') == 'DF',
+            drop_frame=drop_frame,
             src_enable=plays,
             silent_file=bool(asset.get('silent')),
         )
@@ -481,7 +542,7 @@ class FCPXMLParser:
             duration=duration,
             source_start=source_start,
             media_path=media_path,
-            audio_role=elem.get('audioRole', ''),
+            audio_role=self._audio_role_of(elem),
             video_role=elem.get('videoRole', ''),
             media=self._media_ref_for(elem),
             conform=conform,
@@ -788,7 +849,7 @@ class FCPXMLParser:
                 frame_rate=self.frame_rate)
         ref = elem.get('ref', '')
         media_path = self._media_path_for(elem)
-        role = elem.get('audioRole', '') or elem.get('videoRole', '')
+        role = self._audio_role_of(elem) or elem.get('videoRole', '')
         text = ''
         if elem.tag == 'caption':
             text = ''.join(t.text or '' for t in elem.iter('text')).strip()

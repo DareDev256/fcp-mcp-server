@@ -18,6 +18,7 @@ IMPORTANT: Never use stdlib xml.etree.ElementTree.parse() or .fromstring()
 directly in this codebase. Always import from this module instead.
 """
 
+import os
 import xml.etree.ElementTree as ET
 from xml.dom.minidom import Document
 
@@ -43,8 +44,10 @@ def safe_parse(source: str) -> ET.ElementTree:
 
     All DTD processing, entity definitions, and external references are
     rejected outright. Returns a standard ElementTree so downstream code
-    is unchanged.
+    is unchanged. A ``.fcpxmld`` bundle is a folder: its ``Info.fcpxml`` is read.
     """
+    if os.path.isdir(source):
+        source = os.path.join(source, "Info.fcpxml")
     return _safe_ET.parse(source, **_SECURITY_FLAGS)
 
 
