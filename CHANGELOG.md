@@ -1,6 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.44.0] - 2026-12-23
+
+Minor release: no new operations. Previews, counts and exports of a cut with detached or muted sound come out
+different, because they were wrong. If you are mid-cut, take it before your next export. The new exports are
+checked against the files themselves; they have not been imported into Premiere or Resolve yet.
 
 ### Fixed
 - **Sound the editor detached or switched off stays that way.** Final Cut marks a clip that plays only its
@@ -11,9 +15,9 @@
 - **FCP7 XML keeps the storyline's sound when sound sits on a lane below it.** It was left out, and the reply said
   so. The storyline now has the first audio track, the lanes below follow, and sound-only clips connected above
   come last. A voiceover or music file connected above the storyline is written as sound, not as a video clip.
-  Stills, and files that declare no sound, get no audio clip, and the reply names those files. A picture-only clip below the storyline is not written, and is named.
+  Stills, and files that declare no sound, get no audio clip, and the reply names those files. A picture-only
+  clip below the storyline is not written, and is named.
 - **`export_edl` lists sound-only clips in the reply** instead of writing them as picture events.
-
 
 ## [0.43.0] - 2026-12-22
 

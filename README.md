@@ -98,6 +98,13 @@ operation is its `action` (`find.find_footage` is the `find` tool with `"action"
 
 More prompts, and the chain of calls behind each one: [docs/TOOLS.md](docs/TOOLS.md#prompt-cookbook).
 
+## New in 0.44.0
+
+**Detached sound is heard once.** If you detach a clip's audio, or use only a clip's picture or only its sound,
+previews no longer play it twice, and the counts and checks read it right. The FCP7 XML export now keeps the
+storyline's sound when music sits below it, and writes a voiceover above it as sound. Export again if you sent
+one of those. Details in [CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.43.0
 
 - **Cut the retakes.** `transcript.remove_retakes` finds a line you said twice and shows both takes with their
