@@ -2,9 +2,10 @@
 
 A profile holds three numbers the silence actions accept, and is only ever
 used by a call that names it. Set ``FCP_MCP_PROFILES`` to a directory to keep
-them elsewhere, or to ``off`` for none. The folder is mode 700 and every file
-600. Deleting or replacing one moves it to ``deleted/`` beside the others;
-nothing here erases anything, and nothing is sent anywhere.
+them elsewhere, or to ``off`` for none. A folder made here is mode 700
+(one that was already there keeps its own) and every file is 600. Deleting or
+replacing one moves it to ``deleted/`` beside the others; nothing here erases
+anything, and nothing is sent anywhere.
 """
 
 from __future__ import annotations
@@ -36,6 +37,10 @@ def checked(key: str, value: Any) -> float:
         number = math.nan
     if isinstance(value, bool) or not math.isfinite(number):
         raise ValueError(f"{key} must be a number, got {value!r}")
+    return _in_limits(key, number)
+
+
+def _in_limits(key: str, number: float) -> float:
     if key == "noise_db" and not (-120.0 <= number <= 0.0):
         raise ValueError(f"noise_db must be between -120 and 0 dB, got {number}")
     if key == "min_silence" and not (0 < number <= 3600):
@@ -52,10 +57,17 @@ def folder(create: bool = False) -> Optional[Path]:
         return None
     path = Path(raw).expanduser() if raw else Path.home() / ".fcp-mcp" / "profiles"
     if create:
-        path.mkdir(parents=True, exist_ok=True)
-        for p in (path,) if raw else (path.parent, path):
-            os.chmod(p, 0o700)
+        _make_private(path)
     return path
+
+
+def _make_private(path: Path) -> None:
+    """Create a folder at mode 700. One that is already there keeps the mode
+    its owner gave it: FCP_MCP_PROFILES may point at a shared folder."""
+    new = [p for p in (path, *path.parents) if not p.exists()]
+    path.mkdir(parents=True, exist_ok=True)
+    for p in new:
+        os.chmod(p, 0o700)
 
 
 def _file(name: Any, create: bool = False) -> Path:
@@ -124,8 +136,7 @@ def save(name: Any, settings: dict, note: str = "", replace: bool = False) -> tu
 
 def _set_aside(path: Path) -> Path:
     aside = path.parent / "deleted"
-    aside.mkdir(exist_ok=True)
-    os.chmod(aside, 0o700)
+    _make_private(aside)
     target = aside / f"{path.stem}-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}.json"
     os.rename(path, target)
     return target
@@ -144,14 +155,18 @@ def settings_for(arguments: dict, keys: tuple[str, ...]) -> tuple[dict[str, floa
     they came from ("" when no profile was named). A value in the call wins
     over the profile, and the profile over the default."""
     name = arguments.get("profile")
-    stored = load(name) if name is not None else None
+    if name is None:
+        # Exactly what these actions did before there were profiles.
+        plain = {key: float(arguments.get(key, DEFAULTS[key])) for key in keys}
+        return {key: _in_limits(key, number) for key, number in plain.items()}, ""
+    stored = load(name)
     values, said = {}, []
     for key in keys:
         if arguments.get(key) is not None:
             values[key], source = checked(key, arguments[key]), "from this call"
-        elif stored is not None and key in stored["settings"]:
+        elif key in stored["settings"]:
             values[key], source = stored["settings"][key], "from the profile"
         else:
             values[key], source = DEFAULTS[key], "default"
         said.append(f"{key} {values[key]:g} ({source})")
-    return values, f"- **Profile**: {stored['name']}: {', '.join(said)}\n" if stored else ""
+    return values, f"- **Profile**: {stored['name']}: {', '.join(said)}\n"

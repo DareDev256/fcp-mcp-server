@@ -44,6 +44,8 @@ _UNREAD_KINDS = {
     "sync-clip": "synchronized clip", "audition": "audition",
 }
 _NO_SOURCE = ("title", "caption", "live-drawing")
+# What a <clip> can wrap that plays media.
+_CONTENT = ("video", "audio", "asset-clip", "clip", "spine", *_UNREAD_KINDS)
 
 
 # -- ranges -------------------------------------------------------------------
@@ -162,6 +164,15 @@ class Cut:
                       if total(ranges) >= self.files[p].duration - self.frame)
 
 
+def _changes_speed(el: ET.Element) -> bool:
+    return el.find("timeMap") is not None or any(
+        r.get("scaleEnabled", "1") != "0" for r in el.findall("conform-rate"))
+
+
+def _on_lane(el: ET.Element) -> bool:
+    return el.get("lane") not in (None, "0")
+
+
 class _Reader:
     def __init__(self, root: ET.Element):
         self.formats = {f.get("id"): f for f in root.iter("format")}
@@ -195,25 +206,29 @@ class _Reader:
     def _whole(self, path: str) -> list[Range]:
         return [(ZERO, self.cut.files[path].duration)]
 
-    def cover(self, el: ET.Element, seen: frozenset = frozenset(), own: bool = False) -> dict[str, list[Range]]:
+    def cover(self, el: ET.Element, seen: frozenset = frozenset(), own: bool = False,
+              retimed: bool = False) -> dict[str, list[Range]]:
         """Every file an unread element might play, and never too little of it.
-        ``own`` leaves out what is connected to it, which is read by itself."""
+        ``own`` leaves out what is connected to it, which is read by itself.
+        ``retimed``: something around it changes its speed, so the times on it
+        do not say how much of its file plays."""
         out: dict[str, list[Range]] = {}
 
         def add(path, ranges):
             out[path] = merge(out.get(path, []) + ranges)
 
         ref = el.get("ref")
+        inside = retimed or _changes_speed(el)
         if ref in self.media and ref not in seen:
-            for path, ranges in self.cover(self.media[ref], seen | {ref}).items():
+            for path, ranges in self.cover(self.media[ref], seen | {ref}, retimed=inside).items():
                 add(path, ranges)
         path = self.file_of(ref)
         if path is not None:
-            add(path, self._reach(el, path))
+            add(path, self._whole(path) if retimed else self._reach(el, path))
         for child in el:
-            if own and el.tag != "sync-clip" and child.get("lane") not in (None, "0"):
+            if own and el.tag != "sync-clip" and _on_lane(child):
                 continue
-            for path, ranges in self.cover(child, seen).items():
+            for path, ranges in self.cover(child, seen, retimed=inside).items():
                 add(path, ranges)
         return out
 
@@ -248,8 +263,10 @@ class _Reader:
     def _refuse(self, el: ET.Element, reason: str) -> None:
         self.cut.unread.append(Unread(self._name(el), reason, self.cover(el, own=True)))
 
-    def clip(self, el: ET.Element, at: Optional[Fraction]) -> None:
-        """One element of a storyline; ``at`` is None off the main storyline."""
+    def clip(self, el: ET.Element, at: Optional[Fraction], shows: Optional[Range] = None) -> None:
+        """One element of a storyline; ``at`` is None off the main storyline.
+        ``shows`` is the part of it that plays, from its own head, when that
+        can be less than its duration."""
         self._hanging(el)
         if el.tag in _NO_SOURCE:
             self.cut.no_source += 1
@@ -262,22 +279,23 @@ class _Reader:
             return
         if el.tag not in ("asset-clip", "clip", "video", "audio"):
             return
-        source, shift = el, ZERO
+        source, shift, sound = el, ZERO, []
         if el.tag == "clip":
-            inner = [c for c in el if c.tag in ("video", "audio") and c.get("lane") in (None, "0")]
-            parts = [node for c in inner for node in c.iter() if node.tag in ("video", "audio")]
-            if len({p.get("ref") for p in parts}) > 1:
-                self._refuse(el, "clip with more than one source inside")
-                return
-            if not parts:
+            inner = [c for c in el if c.tag in _CONTENT and not _on_lane(c)]
+            if not inner:
                 self.cut.no_source += 1
                 return
-            source = parts[0]
+            source = next((c for c in inner if c.tag != "audio"), inner[0])
+            sound = self._own_sound(el, source)
+            if source.tag not in ("video", "audio", "asset-clip") or any(
+                    c is not source and c not in sound for c in inner):
+                self._refuse(el, "clip with more than one source inside")
+                return
         path = self.file_of(source.get("ref"))
         if path is None:
             self.cut.no_source += 1
             return
-        nodes = [el] if source is el else [el, source]
+        nodes = [el] if source is el else [el, source, *sound]
         if any(n.find("timeMap") is not None for n in nodes):
             self._refuse(el, "speed changed")
             return
@@ -294,15 +312,39 @@ class _Reader:
         if el.get("audioStart") is not None or el.get("audioDuration") is not None:
             self.cut.split_audio += 1
         first = start + shift - info.origin
-        piece = Piece(path, first, first + parse_seconds(el.get("duration")), self._name(el), at or ZERO)
+        last = first + parse_seconds(el.get("duration"))
+        if shows is not None:
+            first, last = max(first, first + shows[0]), min(last, first + shows[1])
+            if last <= first:
+                return
+        piece = Piece(path, first, last, self._name(el), at or ZERO)
         (self.cut.connected if at is None else self.cut.main).append(piece)
+        if source is not el:
+            # What hangs inside the content shows only while the clip does.
+            self._hanging(source, sound, (first + info.origin, piece.end + info.origin))
 
-    def _hanging(self, el: ET.Element) -> None:
-        """Clips connected to this one: each compared off the main storyline."""
+    @staticmethod
+    def _own_sound(el: ET.Element, source: ET.Element) -> list[ET.Element]:
+        """The sound half of a wrapped clip: <audio> of the same media, beside
+        its picture or inside it, on a lane or not. Not something connected."""
+        return [a for node in (el, source) for a in node
+                if a.tag == "audio" and a is not source and a.get("ref") == source.get("ref")]
+
+    def _hanging(self, el: ET.Element, sound: Iterable[ET.Element] = (), window: Optional[Range] = None) -> None:
+        """Clips connected to this one: each compared off the main storyline.
+        ``window`` is the part of this element that shows, on its own clock."""
         if el.tag == "sync-clip":
             return  # its lanes are its own content, covered as unread
+        if el.tag == "clip":
+            content = next((c for t in (("video", "asset-clip"), ("audio",)) for c in el
+                            if c.tag in t and not _on_lane(c)), None)
+            sound = self._own_sound(el, content) if content is not None else ()
         for child in el:
-            if child.get("lane") in (None, "0"):
+            if not _on_lane(child) or child in sound:
+                continue
+            if window is not None and child.tag not in ("spine", "storyline"):
+                at = parse_seconds(child.get("offset"))
+                self.clip(child, None, (window[0] - at, window[1] - at))
                 continue
             if child.tag in ("spine", "storyline"):
                 for item in child:
@@ -407,11 +449,15 @@ class FileChange:
 
 @dataclass(frozen=True)
 class Move:
+    """A block that plays elsewhere: every range of source in it, in the
+    order it plays, as (file, start, end)."""
     name: str
-    file: str
-    start: Fraction
-    end: Fraction
+    parts: tuple[tuple[str, Fraction, Fraction], ...]
     earlier: bool
+
+    @property
+    def length(self) -> Fraction:
+        return sum((b - a for _, a, b in self.parts), ZERO)
 
 
 def _by_file(pieces: list[Piece], path: str) -> list[Range]:
@@ -504,8 +550,13 @@ def compare_file(rough: Cut, finished: Cut, path: str, quiet: Optional[list[Rang
 
 def find_moves(rough: Cut, finished: Cut) -> list[Move]:
     """Source that plays in a different order. The least source that has to
-    move to explain the new order is what is named."""
+    move to explain the new order is what is named. Source an unread clip may
+    play is left out, as it is everywhere else."""
     atoms = []
+    unknown: dict[str, list[Range]] = {}
+    for u in rough.unread + finished.unread:
+        for path, ranges in u.cover.items():
+            unknown[path] = merge(unknown.get(path, []) + ranges)
     index: dict[str, list[Piece]] = {}
     for p in sorted(rough.main, key=lambda p: (p.start, p.at)):
         index.setdefault(p.file, []).append(p)
@@ -519,9 +570,10 @@ def find_moves(rough: Cut, finished: Cut) -> list[Move]:
             hits.append(index[f.file][i])
             i -= 1
         for r in reversed(hits):
-            a, b = max(f.start, r.start), min(f.end, r.end)
-            if b - a >= finished.frame:
-                atoms.append((r.at + a - r.start, Move(f.name, f.file, a, b, False)))
+            both = (max(f.start, r.start), min(f.end, r.end))
+            for a, b in subtract([both], unknown.get(f.file, [])):
+                if b - a >= finished.frame:
+                    atoms.append((r.at + a - r.start, Piece(f.file, a, b, f.name)))
     # Runs that already follow each other move as one.
     rank = {at: i for i, at in enumerate(sorted({at for at, _ in atoms}))}
     runs: list[list] = []
@@ -555,7 +607,11 @@ def find_moves(rough: Cut, finished: Cut) -> list[Move]:
             continue
         follows = kept[bisect_left(kept, i):]
         earlier = bool(follows) and runs[follows[0]][0] < key
-        same_file = [m for m in members if m.file == members[0].file]
-        moves.append(Move(members[0].name, members[0].file, min(m.start for m in same_file),
-                          max(m.end for m in same_file), earlier))
+        parts: list[tuple[str, Fraction, Fraction]] = []
+        for m in members:
+            if parts and parts[-1][0] == m.file and parts[-1][2] == m.start:
+                parts[-1] = (m.file, parts[-1][1], m.end)
+            else:
+                parts.append((m.file, m.start, m.end))
+        moves.append(Move(members[0].name, tuple(parts), earlier))
     return moves

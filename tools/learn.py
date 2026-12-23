@@ -46,6 +46,14 @@ def _read(srv, path: str) -> compare.Cut:
         raise ValueError(f"{Path(path).name}: {exc}") from None
 
 
+def _what_plays(cut: compare.Cut) -> tuple:
+    """A cut by what it plays, not by where it is saved: a second export, a
+    copy, a bundle and the file inside it are all the same cut."""
+    def rows(pieces):
+        return tuple((cut.files[p.file].name, cut.files[p.file].origin, p.start, p.end) for p in pieces)
+    return rows(cut.main), rows(cut.connected), tuple((u.name, u.reason) for u in cut.unread)
+
+
 def _words(srv, path: str) -> dict:
     data = _media._read_transcript_sidecar(Path(srv._validate_filepath(path, (".json",))))
     if data is None:
@@ -72,14 +80,14 @@ def _transcript_for(transcript: dict, files: list[compare.SourceFile]) -> str:
                      f"The cut uses {', '.join(sorted(f.name for f in files))}")
 
 
-def _measure(paths: list[str], levels: list[float]) -> dict:
+def _measure(paths: list[str], levels: list[float], shortest: float) -> dict:
     """Quiet runs per level from the first of ``paths`` that can be read."""
     for path in paths:
         if not Path(path).is_file():
             continue
         out = {}
         for level in levels:
-            runs = _media._silence_cached(path, float(level), float(fit.SHORTEST))
+            runs = _media._silence_cached(path, float(level), shortest)
             if runs is None:
                 break
             out[Fraction(str(level))] = compare.merge((Fraction(str(a)), Fraction(str(b))) for a, b in runs)
@@ -88,8 +96,9 @@ def _measure(paths: list[str], levels: list[float]) -> dict:
     return {}
 
 
-async def _compare_pair(srv, index: int, rough_path: str, finished_path: str, transcript, levels, prog) -> dict:
-    rough, finished = _read(srv, rough_path), _read(srv, finished_path)
+async def _compare_pair(srv, index: int, rough_path: str, finished_path: str, cuts: tuple, transcript, levels,
+                        shortest: float, prog) -> dict:
+    rough, finished = cuts
     # Where each file is in the finished cut, before it takes the rough cut's name for it.
     places = {p: {p} for p in [*rough.files, *finished.files]}
     before = list(finished.files.values())
@@ -114,7 +123,7 @@ async def _compare_pair(srv, index: int, rough_path: str, finished_path: str, tr
         await prog.step(f"compare: {info.name}")
         silences = {}
         if path in spoken and n < MAX_FILES:
-            silences = _measure(sorted(places.get(path, {path}), key=lambda p: p != path), levels)
+            silences = _measure(sorted(places.get(path, {path}), key=lambda p: p != path), levels, shortest)
         level = fit.speech_level(silences, info.duration) if silences else None
         quiet = None
         if level is not None:
@@ -216,8 +225,9 @@ def _pair_text(pair: dict, facts: dict) -> str:
     if pair["moves"]:
         by_path = {c.file.path: c for c in files}
         lines.append(f"- **Reordered** ({len(pair['moves'])}): " + _some([
-            f"{_span(by_path[m.file], (m.start, m.end))}, now {'earlier' if m.earlier else 'later'}"
-            for m in pair["moves"]]) + ".")
+            _span(by_path[m.parts[0][0]], m.parts[0][1:])
+            + (f" and {plural(len(m.parts) - 1, 'more piece')} after it, {_s(m.length)} in all" if m.parts[1:] else "")
+            + f", now {'earlier' if m.earlier else 'later'}" for m in pair["moves"]]) + ".")
     side = [f"{c.file.name} {_s(c.connected_removed)} removed, {_s(c.connected_added)} added"
             for c in files if c.connected_removed or c.connected_added]
     if side:
@@ -225,7 +235,7 @@ def _pair_text(pair: dict, facts: dict) -> str:
     for cut, which in ((rough, "rough"), (finished, "finished")):
         if cut.unread:
             lines.append(f"- **Could not read in the {which} cut** ({len(cut.unread)}; the source they may play is "
-                         "left out of everything above): "
+                         "left out of everything above but the length): "
                          + _some([f"{u.name}: {u.reason}" + (f", so all of {' and '.join(whole)} is left out"
                                                              if (whole := cut.left_out(u)) else "")
                                   for u in cut.unread]) + ".")
@@ -257,7 +267,7 @@ def _proposal_text(p, sides: tuple, unread: bool) -> str:
         if p.now is not None:
             out += f"Your settings today: {_score_text(p.now)}. Best found, on pauses held out: {_score_text(p.then)}.\n"
         return out
-    out += "| Setting | Now | Proposed | Overlap if only this one stays as it is |\n|---|---|---|---|\n"
+    out += "| Setting | Now | Proposed | Overlap if only this one stays as it is (held out) |\n|---|---|---|---|\n"
     for key in fit.KEYS:
         now, then = getattr(p.current, key), getattr(p.settings, key)
         out += (f"| {key} | {_value(key, now)} | {_value(key, then) if now != then else 'no change'} | "
@@ -316,8 +326,9 @@ def _pair_data(pair: dict, facts: dict) -> dict:
                        for c in pair["files"] for p in c.pauses if p.change])},
         "speech_edges_from": pair["edges"],
         "taken_out": every("taken_out"), "brought_in": every("brought_in"), "now_connected": every("lifted"),
-        "reordered": _rows([source(files[m.file], (m.start, m.end), clip=m.name,
-                                   plays="earlier" if m.earlier else "later") for m in pair["moves"]]),
+        "reordered": _rows([{"clip": m.name, "plays": "earlier" if m.earlier else "later", "length": _exact(m.length),
+                             "source": _rows([source(files[path], (a, b)) for path, a, b in m.parts])}
+                            for m in pair["moves"]]),
         "connected_clips": [{"file": c.file.name, "removed": _exact(c.connected_removed),
                              "added": _exact(c.connected_added)}
                             for c in pair["files"] if c.connected_removed or c.connected_added],
@@ -342,7 +353,7 @@ def _proposal_data(p) -> dict:
     return {
         "proposed": None if p.settings is None else [
             {"setting": k, "now": current[k], "proposed": float(getattr(p.settings, k)),
-             "overlap_if_left_as_it_is": round(float(p.left_alone[k]), 4)} for k in fit.KEYS if k in p.left_alone],
+             "held_out_overlap_if_left_as_it_is": round(float(p.left_alone[k]), 4)} for k in fit.KEYS if k in p.left_alone],
         "why_not": p.why or None, "more_pause_edits_needed": p.more_needed,
         "current_settings": current, "pause_edits": p.edits, "finished_cuts": p.cuts,
         "with_current_settings": _score_data(p.now), "with_learned_settings_held_out": _score_data(p.then),
@@ -359,8 +370,6 @@ async def handle_learn_from_edit(args: dict) -> list:
         raise ValueError(f"give one finished cut for each rough cut: got {len(rough)} rough and {len(finished)} finished")
     if len(rough) > MAX_CUTS:
         raise ValueError(f"at most {plural(MAX_CUTS, 'cut')} in one call, got {len(rough)}")
-    if len({str(Path(f).resolve()) for f in finished}) != len(finished):
-        raise ValueError("the same finished cut is listed twice; it would count its edits twice")
     transcripts = args.get("transcript")
     transcripts = transcripts if isinstance(transcripts, list) else [transcripts]
     if transcripts == [None]:
@@ -370,10 +379,19 @@ async def handle_learn_from_edit(args: dict) -> list:
     values, profile_line = profiles.settings_for(args, fit.KEYS)
     current = fit.Settings(**{k: Fraction(str(v)) for k, v in values.items()})
     levels = sorted({*map(float, fit.LEVELS), values["noise_db"]})
+    shortest = min(float(fit.SHORTEST), values["min_silence"])
+    cuts = [(_read(srv, r), _read(srv, f)) for r, f in zip(rough, finished)]
+    seen: dict[tuple, str] = {}
+    for path, (_, cut) in zip(finished, cuts):
+        plays = _what_plays(cut)
+        if plays in seen:
+            raise ValueError(f"the same finished cut is listed twice, as {seen[plays]} and {path}; "
+                             "it would count its edits twice")
+        seen[plays] = path
 
     prog = _progress.start(total=None)
-    pairs = [await _compare_pair(srv, i, r, f, t, levels, prog)
-             for i, (r, f, t) in enumerate(zip(rough, finished, transcripts))]
+    pairs = [await _compare_pair(srv, i, r, f, c, t, levels, shortest, prog)
+             for i, (r, f, c, t) in enumerate(zip(rough, finished, cuts, transcripts))]
     proposal = fit.propose([s for pair in pairs for s in pair["samples"]], current)
     facts = [_pause_facts(pair) for pair in pairs]
     sides = tuple(median(v) if (v := [f[k] for f in facts if f[k] is not None]) else None
@@ -435,6 +453,6 @@ ACTIONS = {
 }
 
 DESCRIPTION = (
-    " learn_from_edit (rough, finished, transcript) reports what an editor changed and proposes silence "
-    "settings; save_edit_profile (name, noise_db, min_silence, padding) keeps them for silence actions' profile."
+    " learn_from_edit (rough, finished, transcript): what an editor changed, and silence settings to match; "
+    "save_edit_profile (name + settings) keeps them for silence actions' profile."
 )

@@ -67,7 +67,7 @@ def test_blading_and_moving_clips_is_not_a_change_of_source():
     c = compared(rough, finished)
     assert (c.removed, c.restored, c.edits, c.trims, c.taken_out) == (0, 0, 0, [], [])
     (move,) = ec.find_moves(rough, finished)
-    assert (move.start, move.end, move.earlier) == (30, 45, True)
+    assert (move.parts, move.earlier) == (((str(TALK.path), 30, 45),), True)
 
 
 def test_a_bladed_clip_in_order_is_no_move():
@@ -185,6 +185,96 @@ def test_what_hangs_off_an_unread_clip_is_still_compared():
     cut = cut_of(None, body=body, extra=COMPOUND)
     assert [(p.start, p.end) for p in cut.connected] == [(5, 9)]
     assert str(OTHER.path) not in cut.unread[0].cover
+
+
+MAP = '<timeMap><timept time="0s" value="0s" interp="linear"/><timept time="10s" value="20s" interp="linear"/></timeMap>'
+
+
+@pytest.mark.parametrize("retime", [MAP, '<conform-rate srcFrameRate="24"/>'])
+@pytest.mark.parametrize("shape", [
+    '<clip name="fast" offset="20s" start="0s" duration="10s">{}<video ref="a1" offset="0s" start="0s" duration="10s"/></clip>',
+    '<ref-clip ref="m1" name="fast" offset="20s" duration="10s">{}</ref-clip>',
+    # the speed change sits on the sound half only
+    '<clip name="fast" offset="20s" start="0s" duration="10s"><video ref="a1" offset="0s" start="0s" duration="10s">'
+    '<audio lane="-1" ref="a1" offset="0s" start="0s" duration="10s">{}</audio></video></clip>'])
+def test_a_speed_change_on_a_wrapper_reaches_what_it_wraps(shape, retime):
+    """10 s on the storyline play 20 s of the file, and the inner element says 10."""
+    inner = sim.clips(TALK, r((0, 10)))
+    extra = f'<media id="m1" name="m"><sequence format="r1"><spine>{inner}</spine></sequence></media>'
+    body = sim.clips(TALK, r((40, 60))) + shape.format(retime)
+    finished = cut_of(None, body=body, extra=extra)
+    assert [u.name for u in finished.unread] == ["fast"]
+    c = compared(cut_of(r((0, 60))), finished, None)
+    assert c.unknown[0][0] == 0 and c.unknown[0][1] >= 20 and not ec.within(c.taken_out, (F(0), F(20)))
+
+
+def wrapped(inside, video="", start=0, tail="</video>"):
+    return (f'<clip name="t" offset="0s" start="{start}s" duration="20s"><video ref="a1" offset="0s" start="0s" '
+            f'duration="60s">{video}{tail}{inside}</clip>')
+
+
+def pieces(cut):
+    return [(Path(p.file).name, p.start, p.end) for p in cut.connected]
+
+
+def test_what_a_wrapped_clip_holds_is_read():
+    sound = '<audio lane="-1" ref="{}" offset="0s" start="0s" duration="60s"/>'
+    broll = '<video lane="1" ref="a2" name="b" offset="8s" start="3s" duration="20s"/>'
+    # Its own sound, beside the picture or inside it, is not a connected clip.
+    for body in (wrapped("", sound.format("a1")), wrapped(sound.format("a1"))):
+        cut = cut_of(None, body=body)
+        assert (len(cut.main), cut.connected, cut.unread) == (1, [], [])
+    # B-roll inside the picture is connected, and shows only while the clip does (5 s to 25 s of it).
+    cut = cut_of(None, body=wrapped("", broll, start=5))
+    assert [(p.start, p.end) for p in cut.main] == [(5, 25)] and pieces(cut) == [("broll.mov", 3, 20)]
+    cut = cut_of(None, body=wrapped("", broll, start=10))
+    assert pieces(cut) == [("broll.mov", 5, 23)]
+    # Sound from another file is that file's, and does not hide the picture.
+    cut = cut_of(None, body=wrapped("", sound.format("a2")))
+    assert len(cut.main) == 1 and cut.unread == [] and pieces(cut) == [("broll.mov", 0, 20)]
+
+
+def test_a_clip_can_wrap_an_asset_clip_or_a_storyline():
+    inner = '<asset-clip ref="a1" offset="0s" start="0s" duration="60s"/>'
+    cut = cut_of(None, body=f'<clip name="t" offset="0s" start="10s" duration="20s">{inner}</clip>')
+    assert [(p.start, p.end) for p in cut.main] == [(10, 30)] and cut.no_source == 0
+    cut = cut_of(None, body=f'<clip name="t" offset="0s" start="10s" duration="20s"><spine>{inner}</spine></clip>')
+    assert cut.main == [] and [u.name for u in cut.unread] == ["t"] and str(TALK.path) in cut.unread[0].cover
+
+
+def test_a_moved_block_names_every_file_and_only_what_moved():
+    def spine(*rows):
+        return "".join(sim.clips(TALK if a == "a1" else OTHER, r((x, y)), a) for a, x, y in rows)
+    order = [("a1", 0, 30), ("a1", 30, 33), ("a1", 40, 42), ("a2", 5, 9), ("a1", 50, 54)]
+    rough = cut_of(None, body=spine(*order))
+    move, = ec.find_moves(rough, cut_of(None, body=spine(*order[1:], order[0])))
+    talk, broll = str(TALK.path), str(OTHER.path)
+    assert move.parts == ((talk, 30, 33), (talk, 40, 42), (broll, 5, 9), (talk, 50, 54)) and move.length == 13 and move.earlier
+
+
+def test_source_an_unread_clip_may_play_is_not_called_moved():
+    fast = f'<asset-clip ref="a1" name="fast" start="0s" duration="10s">{MAP}</asset-clip>'
+    rough, finished = cut_of(r((0, 20), (20, 60))), cut_of(None, body=sim.clips(TALK, r((20, 60), (0, 20))) + fast)
+    move, = ec.find_moves(cut_of(r((0, 20), (20, 60))), cut_of(r((20, 60), (0, 20))))
+    assert move.parts == ((str(TALK.path), 0, 20),)
+    assert finished.unread[0].cover == {str(TALK.path): [(0, 20)]}
+    assert ec.find_moves(rough, finished) == []
+
+
+def test_the_same_cut_under_another_name_is_not_two_cuts(tmp_path):
+    rough = sim.write_cut(tmp_path / "r.fcpxml", TALK, r((0, 60)))
+    done = sim.write_cut(tmp_path / "x.fcpxml", TALK, r((0, 10), (12, 60)))
+    (tmp_path / "copy.fcpxml").write_text(Path(done).read_text())
+    again = sim.write_cut(tmp_path / "exported again.fcpxml", TALK, r((0, 10), (12, 60)))
+    bundle = tmp_path / "x.fcpxmld"
+    bundle.mkdir()
+    (bundle / "Info.fcpxml").write_text(Path(done).read_text().replace('project name="x"', 'project name="y"'))
+    for one, two in ((done, done), (str(tmp_path / "." / "x.fcpxml"), done), (done, str(tmp_path / "copy.fcpxml")), (done, again),
+                     (str(bundle), str(bundle / "Info.fcpxml")), (done, str(bundle))):
+        text = call("organize", "learn_from_edit", rough=[rough, rough], finished=[one, two])[0].text
+        assert "listed twice" in text, (one, two, text)
+    other = sim.write_cut(tmp_path / "other.fcpxml", TALK, r((0, 10), (13, 60)))
+    assert len(learn([rough, rough], [done, other])[1]["cuts"]) == 2
 
 
 def test_media_copied_into_the_library_is_the_same_file():
@@ -354,6 +444,70 @@ def test_the_score_shown_is_from_pauses_not_used_to_choose(talks, tmp_path):
     assert p.fitted - p.then.overlap > F(1, 50), (float(p.fitted), float(p.then.overlap))
 
 
+@needs_ffmpeg
+def test_no_silence_is_on_both_sides_of_the_split(talks, tmp_path):
+    """With one or two cuts the pauses are split into fifths. At a loud level one silence can run
+    from a pause through quiet speech into the next: chosen on one side, scored on the other."""
+    rough, done, *_ = pair(tmp_path, talks[3], AIRY, 1)
+    silences = silences_of(talks[3], *ef.LEVELS)
+    # A quiet talker: from -25 dB up, whole sentences read as silence.
+    silences[F(-25)] = silences[F(-20)] = ec.merge([(a, a + 11) for a in map(F, range(0, 40, 13))] + silences[F(-30)])
+    change = ec.compare_file(*(ec.read_cut(safe_parse(p).getroot()) for p in (rough, done)), str(talks[3].path),
+                             silences[ef.speech_level(silences, talks[3].length)])
+    sample = ef.Sample(0, change, silences, FRAME)
+    levels, (borders,) = ef._split([sample], [F(level) for level in ef.LEVELS])
+    assert len(borders) + 1 >= ef.MIN_EDITS and F(-30) in levels
+    for a, b in [q for level in levels for q in silences[level]] + change.trims:
+        assert not any(a - FRAME / 2 < t < b + FRAME / 2 for t in borders), (float(a), float(b))
+    table = ef._Table([sample], [F(level) for level in ef.LEVELS], ef.LENGTHS, ef.PADDINGS, False)
+    assert table.levels == levels and F(-20) not in levels
+    # With every setting equally good the nearest to today's wins, but never a level that was ruled out.
+    table.score = lambda key, folds: ef.Score(F(1), F(1), F(1))
+    assert table.best(NOW.with_(noise_db=F(-20)), range(5)).noise_db == max(levels)
+
+
+def test_pauses_that_cannot_be_split_get_no_score():
+    """The file is quiet from end to end at every level, so nothing separates the pauses."""
+    c = compared(cut_of(r((0, 60))), cut_of(r((0, 60))), [])
+    c.pauses = [ec.Pause(F(i), F(i + 1), F(1), F(0), "cut") for i in range(12)]
+    c.trims = r((0, 5))
+    p = ef.propose([ef.Sample(0, c, {F(level): r((0, 60)) for level in ef.LEVELS}, FRAME)], NOW)
+    assert p.settings is None and p.then is None and "cannot be split" in p.why
+
+
+@needs_ffmpeg
+def test_one_setting_left_alone_is_scored_on_pauses_held_out(talks, tmp_path):
+    samples = []
+    for i, air in enumerate((.35, .15, .2)):    # tastes differ, so what is left out changes the choice
+        rough, done, *_ = pair(tmp_path, talks[i], sim.Editor(after=air, before=air, shortest=.8), i)
+        silences = silences_of(talks[i], *ef.LEVELS)
+        change = ec.compare_file(*(ec.read_cut(safe_parse(p).getroot()) for p in (rough, done)), str(talks[i].path),
+                                 silences[ef.speech_level(silences, talks[i].length)])
+        samples.append(ef.Sample(i, change, silences, FRAME))
+    p = ef.propose(samples, NOW)
+    table = ef._Table(samples, [F(level) for level in ef.LEVELS], ef.LENGTHS, ef.PADDINGS, True)
+    assert "padding" in p.left_alone
+    in_sample = []
+    for key, shown in p.left_alone.items():
+        parts = []
+        for held in range(3):
+            chosen = table.best(NOW, [f for f in range(3) if f != held]).with_(**{key: getattr(NOW, key)})
+            parts.append(table.score(tuple(getattr(chosen, k) for k in ef.KEYS), [held]))
+        assert shown == ef.Score(*(sum(getattr(s, k) for s in parts) for k in ("predicted", "real", "both"))).overlap
+        back = p.settings.with_(**{key: getattr(NOW, key)})
+        in_sample.append(table.score(tuple(getattr(back, k) for k in ef.KEYS), range(3)).overlap)
+    assert in_sample != list(p.left_alone.values())
+
+
+def test_a_short_minimum_is_measured_as_short_as_it_is(tmp_path, heard):
+    project, asked = heard
+    call("organize", "learn_from_edit", rough=project, finished=project, min_silence=0.05)
+    assert {length for _, length in asked} == {0.05}
+    asked.clear()
+    call("organize", "learn_from_edit", rough=project, finished=project, min_silence=0.7)
+    assert {length for _, length in asked} == {float(ef.SHORTEST)}
+
+
 def test_a_poor_match_is_not_called_a_match():
     """Pauses cut at random: nothing predicts them, and the reply must not say today's settings do."""
     rng = random.Random(8)
@@ -431,7 +585,6 @@ def test_the_reply_names_unread_clips(tmp_path):
 
 @pytest.mark.parametrize("args, said", [
     ({"rough": ["a", "b"], "finished": ["c"]}, "one finished cut for each rough"),
-    ({"rough": ["a", "b"], "finished": ["c", "c"]}, "listed twice"),
     ({"rough": "a", "finished": 3}, "must be a file path"),
     ({"rough": "a", "finished": "b", "transcript": ["x", "y"]}, "one path per cut"),
 ])
@@ -456,6 +609,21 @@ def test_a_profile_is_private_and_goes_aside_when_deleted(tmp_path):
     aside = sorted((path.parent / "deleted").iterdir())
     assert sorted(json.loads(p.read_text())["settings"]["padding"] for p in aside) == [0.2, 0.3]
     assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in aside)
+
+
+def test_a_folder_that_was_already_there_keeps_its_mode(tmp_path, monkeypatch):
+    shared = tmp_path / "shared"
+    (shared / "deleted").mkdir(parents=True)
+    os.chmod(shared, 0o755)
+    os.chmod(shared / "deleted", 0o755)
+    monkeypatch.setenv("FCP_MCP_PROFILES", str(shared))
+    ep.save("x", {"padding": 0.1})
+    moved = ep.delete("x")
+    assert [stat.S_IMODE(p.stat().st_mode) for p in (shared, shared / "deleted", moved)] == [0o755, 0o755, 0o600]
+    monkeypatch.setenv("FCP_MCP_PROFILES", str(shared / "new" / "deep"))
+    ep.save("x", {"padding": 0.1})
+    assert [stat.S_IMODE(p.stat().st_mode) for p in (shared, shared / "new", shared / "new" / "deep")] == [
+        0o755, 0o700, 0o700]
 
 
 @pytest.mark.parametrize("name", ["../x", "a/b", "", ".hidden", "x" * 41, 7, "a\n"])
@@ -521,6 +689,22 @@ def test_a_profile_is_used_only_when_named(heard, tmp_path):
     seen = call("diagnose", "detect_media_silence", filepath=project, profile="talks", noise_db=-35)[0].text
     assert asked[-1] == (-35.0, 0.8)
     assert "noise_db -35 (from this call), min_silence 0.8 (from the profile)" in seen
+
+
+def test_without_a_profile_values_are_read_as_they_always_were(heard, tmp_path):
+    """Before profiles, a value went straight through float(): true was 1 and null was an error."""
+    project, asked = heard
+    out = tmp_path / "p.fcpxml"
+    text = call("edit", "remove_media_silence", filepath=project, output_path=str(out), padding=True)[0].text
+    assert "No silence found" in text and not out.exists()  # a second off each side of a 2 s silence
+    for key in ("noise_db", "min_silence", "padding"):
+        asked.clear()
+        text = call("edit", "remove_media_silence", filepath=project, output_path=str(out), **{key: None})[0].text
+        assert "TypeError" in text and asked == [], text
+    call("organize", "save_edit_profile", name="t", padding=0.2)
+    with pytest.raises(ValueError, match="must be a number"):
+        ep.settings_for({"profile": "t", "padding": True}, ("padding",))
+    assert ep.settings_for({"profile": "t", "padding": None}, ("padding",))[0] == {"padding": 0.2}
 
 
 def test_naming_a_profile_that_is_not_there_stops_the_edit(heard, tmp_path):

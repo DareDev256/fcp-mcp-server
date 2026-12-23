@@ -24,8 +24,9 @@ from .edit_compare import MIN_PAUSE, FileChange, Range, intersect, merge, subtra
 LEVELS = tuple(range(-60, -19, 5))                       # noise_db
 LENGTHS = tuple(Fraction(n, 20) for n in (3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 25, 30, 40))  # min_silence
 PADDINGS = tuple(Fraction(n, 100) for n in (0, 2, 5, 8, 10, 12, 15, 18, 20, 25, 30, 35, 40, 50))
-# Quiet runs are measured from this length up; a longer minimum is a filter
-# on the same runs, which is what ffmpeg's own does.
+# Quiet runs are measured from this length up, or from the current setting
+# when that is shorter; a longer minimum is a filter on the same runs, which is
+# what ffmpeg's own does.
 SHORTEST = Fraction(1, 10)
 
 MIN_EDITS = 10                 # pause edits a proposal has to rest on
@@ -140,6 +141,40 @@ def _nearest(n: int, step: int) -> int:
     return whole + (2 * rest > step or (2 * rest == step and whole % 2))
 
 
+def _borders(s: Sample, levels) -> list[Fraction]:
+    """Where a file can be split so that no pause is on both sides: inside
+    speech that none of ``levels`` hears as quiet and the editor did not cut,
+    once between each two pauses, wider than a frame because cuts round."""
+    busy = merge([r for level in levels for r in s.silences.get(level, [])] + s.change.trims)
+    out: list[Fraction] = []
+    last = None        # the end of the latest quiet run, once a pause has been met
+    best = None        # the widest speech since that pause
+    for a, b in busy:
+        if last is not None and a - last > s.frame and (best is None or a - last > best[1] - best[0]):
+            best = (last, a)
+        if b - a >= MIN_PAUSE:
+            if best is not None:
+                out.append((best[0] + best[1]) / 2)
+            best, last = None, b
+        elif last is not None:
+            last = b
+    return out
+
+
+def _split(samples: list[Sample], levels: list) -> tuple[list, list[list[Fraction]]]:
+    """The levels to choose from and each file's borders between folds.
+
+    A level loud enough to hear speech as quiet leaves nowhere to split, and
+    one of its silences could be chosen on one side and scored on the other.
+    So the loudest levels are left out of the choice until enough separate
+    pauses remain. No levels when that never happens."""
+    for n in range(len(levels), 0, -1):
+        borders = [_borders(s, levels[:n]) for s in samples]
+        if sum(len(b) + 1 for b in borders) >= MIN_EDITS:
+            return levels[:n], borders
+    return [], [[] for _ in samples]
+
+
 class _Table:
     """Every setting's cut against the editor's, added up per fold."""
 
@@ -147,20 +182,23 @@ class _Table:
         cuts = sorted({s.cut for s in samples})
         self.folds = len(cuts) if folds_by_cut else FOLDS
         self.lengths = sorted(lengths)
+        # The levels a choice may be made from, and where each file is split.
+        self.levels, borders = ((list(levels), [[] for _ in samples]) if folds_by_cut
+                                else _split(samples, sorted(levels)))
         self.sums: dict[tuple, list] = {}
         # One tick for every sample, or their sums could not be added.
         denominators = {p.denominator for p in paddings} | {
             t.denominator for s in samples
             for r in (s.change.stretches + s.change.trims + s.change.taken_out + s.change.unknown + s.change.lifted
                       + (s.change.quiet or []) + [q for level in levels for q in s.silences.get(level, [])])
-            for t in r} | {s.frame.denominator for s in samples} | {length.denominator for length in lengths}
+            for t in r} | {t.denominator for b in borders for t in b} | {s.frame.denominator for s in samples} | {length.denominator for length in lengths}
         self.tick = 2 * lcm(*denominators)
         self.real = [0] * self.folds
         self.base = {(lv, p): [[0, 0] for _ in range(self.folds * (len(self.lengths) + 1))]
                      for lv in levels for p in paddings}
         block = 0
-        for s in samples:
-            block = self._add(s, levels, paddings, cuts.index(s.cut) if folds_by_cut else None, block)
+        for s, split in zip(samples, borders):
+            block = self._add(s, levels, paddings, cuts.index(s.cut) if folds_by_cut else None, block, split)
         for key, cells in self.base.items():
             # cells[length bucket][fold]: a run counts for every minimum up to its length.
             width = self.folds
@@ -171,7 +209,7 @@ class _Table:
                     running[f][1] += cells[i * width + f][1]
                 self.sums[(key[0], self.lengths[i - 1], key[1])] = [tuple(c) for c in running]
 
-    def _add(self, s: Sample, levels, paddings, cut_fold, block) -> int:
+    def _add(self, s: Sample, levels, paddings, cut_fold, block, split) -> int:
         tick = self.tick
 
         def ticks(ranges):
@@ -181,9 +219,7 @@ class _Table:
         aside = merge(c.taken_out + c.unknown + c.lifted)
         real = ticks(subtract(c.trims, aside))
         stretches, skip = ticks(c.stretches), ticks(aside)
-        # Folds are split in the middle of speech, so no pause is on both sides.
-        runs = [r for r in (c.quiet or []) if r[1] - r[0] >= MIN_PAUSE]
-        borders = [int((a[1] + b[0]) / 2 * tick) for a, b in zip(runs, runs[1:])]
+        borders = [int(t * tick) for t in split]
 
         def fold(t):
             return cut_fold if cut_fold is not None else (block + bisect_right(borders, t)) % self.folds
@@ -231,7 +267,7 @@ class _Table:
                      Fraction(both, self.tick))
 
     def best(self, current: Settings, folds) -> Settings:
-        scored = [(self.score(key, folds).overlap, Settings(*key)) for key in self.sums]
+        scored = [(self.score(key, folds).overlap, Settings(*key)) for key in self.sums if key[0] in self.levels]
         top = max(o for o, _ in scored)
         return min((s for o, s in scored if o >= top - TIE),
                    key=lambda s: (s.distance(current), s.noise_db, s.min_silence, s.padding))
@@ -252,7 +288,8 @@ class Proposal:
     """``settings`` is None when nothing is proposed; ``why`` then says so.
     ``now`` and ``then`` score the current and the proposed settings on
     pauses held out of the choice; ``left_alone`` is the overlap with one
-    proposed setting put back to its current value."""
+    proposed setting put back to its current value, held out the same way.
+    ``fitted`` alone is scored on the pauses it was chosen from."""
     edits: int
     cuts: int
     current: Settings
@@ -292,12 +329,20 @@ def propose(samples: list[Sample], current: Settings) -> Proposal:
         used, sorted({*map(Fraction, LEVELS), current.noise_db}), {*LENGTHS, current.min_silence},
         sorted({*PADDINGS, current.padding}), by_cut)
     every = range(table.folds)
+    if not table.levels:
+        out.why = ("These pauses cannot be split into some to choose from and some to test on, so no score would "
+                   f"be fair. Finished cuts needed: {MIN_CUTS_APART} or more.")
+        return out
     chosen = table.best(current, every)
     key = (current.noise_db, current.min_silence, current.padding)
     out.now = table.score(key, every)
-    parts = [table.score(tuple(getattr(table.best(current, [f for f in every if f != held]), k) for k in KEYS), [held])
-             for held in every]
-    out.then = Score(sum(p.predicted for p in parts), sum(p.real for p in parts), sum(p.both for p in parts))
+    choices = [table.best(current, [f for f in every if f != held]) for held in every]
+
+    def held_out(settings: list[Settings]) -> Score:
+        parts = [table.score(tuple(getattr(s, k) for k in KEYS), [held]) for held, s in enumerate(settings)]
+        return Score(sum(p.predicted for p in parts), sum(p.real for p in parts), sum(p.both for p in parts))
+
+    out.then = held_out(choices)
     out.checked_on = ("each cut in turn, with settings chosen from the others" if by_cut else
                       "each fifth of the pauses in turn, with settings chosen from the rest")
     out.fitted = table.score(tuple(getattr(chosen, k) for k in KEYS), every).overlap
@@ -314,6 +359,5 @@ def propose(samples: list[Sample], current: Settings) -> Proposal:
     out.settings = chosen
     for k in KEYS:
         if getattr(chosen, k) != getattr(current, k):
-            back = chosen.with_(**{k: getattr(current, k)})
-            out.left_alone[k] = table.score(tuple(getattr(back, name) for name in KEYS), every).overlap
+            out.left_alone[k] = held_out([c.with_(**{k: getattr(current, k)}) for c in choices]).overlap
     return out
