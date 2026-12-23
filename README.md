@@ -98,6 +98,14 @@ operation is its `action` (`find.find_footage` is the `find` tool with `"action"
 
 More prompts, and the chain of calls behind each one: [docs/TOOLS.md](docs/TOOLS.md#prompt-cookbook).
 
+## New in 0.45.0
+
+**Ask for the project you have open.** `watch.fetch_open_project` presses `File > Export XML` for you, saves the file
+under a new name, and puts the app you were in back in front. It needs macOS's Accessibility permission once, never
+edits the project, and refuses if a dialog is open or the wrong project is in the timeline. With Final Cut Pro 13 or
+later, `watch.fetch_project` reads a saved project out of a library without touching the screen. What was tried, and
+what was not: [the run](docs/fetch-validation.md).
+
 ## New in 0.44.0
 
 **Detached sound is heard once.** If you detach a clip's audio, or use only a clip's picture or only its sound,
