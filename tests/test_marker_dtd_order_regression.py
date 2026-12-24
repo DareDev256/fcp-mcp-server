@@ -48,7 +48,8 @@ from fcpxml.writer import (
     validate_fcpxml,
 )
 
-HAVE_DTDS = bool(available_dtd_versions()) and shutil.which("xmllint")
+# The fixture is 1.14: an older Final Cut has DTDs, but not this one.
+HAVE_DTD_114 = "1.14" in available_dtd_versions() and shutil.which("xmllint")
 
 # Minimal DTD-valid 1.14 fixture: one asset-clip carrying both
 # adjust-transform and adjust-colorConform, the exact combination that
@@ -193,9 +194,8 @@ def test_validator_accepts_correctly_ordered_clip():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.skipif(
-    not HAVE_DTDS,
-    reason="Apple FCPXML DTDs not available (Final Cut Pro not installed) "
-    "or xmllint missing",
+    not HAVE_DTD_114,
+    reason="needs xmllint and the FCPXML 1.14 DTD (Final Cut Pro 12.0 or later)",
 )
 def test_add_marker_on_transform_plus_colorconform_clip_stays_dtd_valid(tmp_path):
     src = tmp_path / "fixture.fcpxml"

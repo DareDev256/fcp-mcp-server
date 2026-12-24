@@ -352,11 +352,23 @@ def test_role_colours_are_final_cuts_own(tmp_path):
     """Compile scripts/fcp_role_colours.m, run it against the installed app
     (Flexo.framework loaded into a tool; no window, no Final Cut process) and
     hold every role token to what Final Cut computes."""
+    def build(source, out):
+        return subprocess.run(["clang", "-fobjc-arc", "-framework", "Foundation", "-framework", "AppKit",
+                               "-o", str(out), str(source)], capture_output=True, text=True, timeout=120)
+
+    # clang can be on PATH with no SDK behind it. Try an empty tool first, so a
+    # machine that cannot build skips and a probe that is broken still fails.
+    empty = tmp_path / "empty.m"
+    empty.write_text("#import <AppKit/AppKit.h>\nint main(void) { return 0; }\n")
+    if (tried := build(empty, tmp_path / "empty")).returncode:
+        pytest.skip(f"clang cannot build an AppKit tool on this machine: {tried.stderr.strip()[-200:]}")
     tool = tmp_path / "fcp_role_colours"
-    subprocess.run(["clang", "-fobjc-arc", "-framework", "Foundation", "-framework", "AppKit", "-o", str(tool),
-                    str(ROLE_PROBE)], check=True, capture_output=True, timeout=120)
+    built = build(ROLE_PROBE, tool)
+    assert built.returncode == 0, built.stderr[-500:]
     env = dict(os.environ, DYLD_FRAMEWORK_PATH=str(FCP_APP / "Contents" / "Frameworks"))
     run = subprocess.run([str(tool), str(FCP_APP)], capture_output=True, text=True, env=env, timeout=120)
+    if run.returncode == 2:  # the probe's own code for "cannot load Flexo.framework"
+        pytest.skip(f"this Final Cut Pro does not load on this macOS: {run.stderr.strip()[-200:]}")
     assert run.returncode == 0, run.stderr[-500:]
     assert role_mismatches(run.stdout) == [], run.stdout
 
