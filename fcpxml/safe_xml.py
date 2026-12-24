@@ -94,7 +94,13 @@ def serialize_xml(root: ET.Element, filepath: str, doctype: str = "") -> str:
     Returns:
         The filepath written to.
     """
-    xml_str = ET.tostring(root, encoding='unicode')
+    from .disconnected import MARK
+    marked = [(elem, elem.attrib.pop(MARK)) for elem in root.iter() if MARK in elem.attrib]
+    try:
+        xml_str = ET.tostring(root, encoding='unicode')
+    finally:
+        for elem, mark in marked:
+            elem.set(MARK, mark)
     dom = safe_parse_string(xml_str)
     pretty_xml = dom.toprettyxml(indent="    ")
     lines = [line for line in pretty_xml.split('\n') if line.strip()]

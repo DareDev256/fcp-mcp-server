@@ -38,6 +38,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import disconnected
 from .models import (
     MARKER_XML_TAGS,
     Marker,
@@ -1190,6 +1191,8 @@ class FCPXMLModifier:
         # Every asset this modifier authored from a media path, with the clock
         # it was written on ({"source", "clock"}): handlers report them (#45).
         self.media_clocks: list = []
+        # Clips Final Cut 13 holds in place in time: save() puts back any an edit moved.
+        self.held = disconnected.Held(self.root, _dtd_insert)
         self._build_resource_index()
         self._build_clip_index()
 
@@ -1896,8 +1899,7 @@ class FCPXMLModifier:
         for child in list(source):
             if child.tag in MARKER_XML_TAGS:
                 attr = 'start'
-            elif child.get('lane') not in (None, '0') and source.tag != 'sync-clip' and not (
-                    source.tag == 'clip' and child.tag == 'audio'):
+            elif disconnected.is_connected(child, source):
                 attr = 'offset'
             else:
                 continue  # what the clip itself plays, synced sound included, stays in it
@@ -2350,6 +2352,11 @@ class FCPXMLModifier:
             The absolute path written to (the bundle path when writing
             a bundle, not the inner ``Info.fcpxml``).
         """
+        kept = self.held.put_back()
+        told = disconnected.KEPT.get()
+        if told is not None:
+            told.extend(kept)
+
         if output_path is None:
             out = self.bundle_dir if self.bundle_dir is not None else self.path
         else:
@@ -3241,6 +3248,31 @@ class FCPXMLModifier:
         for child in to_remove:
             clip.remove(child)
 
+    def _share_connected(self, clip: ET.Element, pieces: List[ET.Element]) -> None:
+        """Leave each item connected to *clip* on one of the *pieces* cut from it.
+
+        Every piece starts as a full copy of the clip. Until 0.50 each one kept every connected clip, so a
+        split or a silence cut under B-roll played the B-roll once per piece. An item goes with the frame it
+        hangs from; when that frame was cut out, it goes to the join.
+        """
+        head = self._parse_time(clip.get('start', '0s'))
+        in_point, length, _ = self._get_clip_times(clip)
+        spans = [self._get_clip_times(piece)[:2] for piece in pieces]
+        twins = [[c for c in piece if disconnected.is_connected(c, piece)] for piece in pieces]
+        for i, child in enumerate([c for c in clip if disconnected.is_connected(c, clip)]):
+            # On the pieces' clock: they write a start the clip may have left out.
+            at = self._parse_time(child.get('offset', '0s')) - head + in_point
+            home = next((n for n, (start, span) in enumerate(spans) if at < start + span), len(pieces) - 1)
+            if at < in_point:
+                at = at - in_point + spans[0][0]
+            elif at < spans[home][0]:
+                at = spans[home][0]
+            for n, piece in enumerate(pieces):
+                if n == home:
+                    twins[n][i].set('offset', at.to_fcpxml())
+                else:
+                    piece.remove(twins[n][i])
+
     def split_clip(
         self,
         clip_id: str,
@@ -3302,6 +3334,7 @@ class FCPXMLModifier:
             # Update for next iteration
             current_offset = current_offset + segment_duration
             current_start = current_start + segment_duration
+        self._share_connected(clip, new_clips)
 
         # Update clip index: remove stale original entry, add split entries
         self.clips.pop(clip_id, None)
@@ -3382,6 +3415,8 @@ class FCPXMLModifier:
             new_clips.append(new_clip)
             current_offset = current_offset + seg_duration
             kept_total = kept_total + seg_duration
+        if new_clips:
+            self._share_connected(clip, new_clips)
 
         removed = clip_duration - kept_total
         self._ripple_from_index(spine, clip_index + len(new_clips), zero - removed, span_before=span_before)

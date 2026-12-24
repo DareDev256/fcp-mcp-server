@@ -102,6 +102,9 @@ still callable directly with `FCP_MCP_LEGACY_TOOLS=1`.
 #### Multi-Track — 3 tools
 `list_connected_clips` · `add_connected_clip` · `list_compound_clips`
 
+Clips disconnected from the storyline (Final Cut Pro 13) are marked in the list, and every edit leaves them at their
+place in time.
+
 #### Roles — 4 tools
 `list_roles` · `assign_role` · `filter_by_role` · `export_role_stems`
 

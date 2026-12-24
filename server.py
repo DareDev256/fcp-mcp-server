@@ -32,6 +32,7 @@ from mcp.types import (
     Tool,
 )
 
+from fcpxml import disconnected as _disconnected
 from fcpxml import diversity as _diversity
 from fcpxml import interactive as _interactive
 from fcpxml import journal as _journal
@@ -4003,11 +4004,14 @@ async def handle_list_connected_clips(arguments: dict) -> Sequence[TextContent]:
     result += "|---|------|------|------|-------|----------|--------|------|\n"
     for i, c in enumerate(clips, 1):
         result += (
-            f"| {i} | {c.name} | {c.lane} | {c.clip_type} | "
+            f"| {i} | {c.name} | {c.lane} | {c.clip_type}{' (disconnected)' if c.disconnected else ''} | "
             f"{format_timecode(c.timeline_start or c.offset)} | "
             f"{format_duration(c.duration_seconds)} | {c.parent_clip_name} | "
             f"{c.role or '-'} |\n"
         )
+    if any(c.disconnected for c in clips):
+        result += ("\nA clip marked disconnected stays at its place in time when the storyline is edited; "
+                   "Parent is only the clip the file hangs it from.\n")
     return _text_result(result)
 
 
@@ -5028,6 +5032,8 @@ async def _journaled(tool: str, action: str, arguments: dict, handler) -> Sequen
     filepath = arguments.get("filepath")
     input_path = filepath if isinstance(filepath, str) else None
     token = _journal.begin(tool, action, arguments, input_path)
+    kept: list = []
+    keeping = _disconnected.KEPT.set(kept)
     try:
         # The project guard owns this argument. Action schemas can stay strict.
         handler_args = arguments
@@ -5036,6 +5042,9 @@ async def _journaled(tool: str, action: str, arguments: dict, handler) -> Sequen
         result = await handler(handler_args)
     finally:
         written = _journal.finish(token)
+        _disconnected.KEPT.reset(keeping)
+    if kept and written:
+        result = _with_text(result, result[0].text + _disconnected.note(kept))
     # Every write answers with the hash of what it wrote, so the model can
     # pass it back as expected_sha256 on the next call without a round trip.
     hashes = _written_hashes(written)

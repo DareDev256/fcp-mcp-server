@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+Minor release: splitting and silence cuts change what they write when something is connected to the clip. If you are
+mid-cut, know that B-roll they used to repeat now appears once.
+
+### Fixed
+- **Splitting a clip, or cutting silence, filler words or retakes out of it, no longer repeats what is connected to
+  it.** Every piece kept its own copy, so B-roll over a clip cut in three played three times. Each connected clip now
+  goes with the frame it hangs from; if that frame was cut out, it moves to the join. A synchronized clip keeps its
+  synced sound in every piece.
+
+### Added
+- **Clips disconnected from the storyline (Final Cut Pro 13) stay where they are.** Trim, delete, reorder, split,
+  retime or insert under one and it keeps its place in time, as in Final Cut, even when the clip it was filed under is
+  deleted. The reply names what was kept. Going into a compound clip, it goes along.
+- `list_connected_clips` marks disconnected clips.
+- A disconnected clip before the start or past the end of the storyline is read where it plays. Final Cut files it
+  under a placeholder gap, which was read as storyline time, so the clip and the timeline's gaps came out wrong.
+- The Resolve export leaves out the attribute that marks these clips, which its FCPXML version does not have.
+
+  Apple does not document how a file marks a disconnected clip. This was read from Final Cut Pro 13.0.1 itself, by
+  importing and exporting test libraries with its `fcptool`: `flags="1"` on the clip, `flags="2"` on a placeholder gap.
+
 ### Changed
 - **Python 3.13, 3.14 and 3.15 are tested** on every change; until now 3.12 was the newest. Python 3.10 still installs
   and is still tested, but its last MCP SDK is 2.3.0: SDK 2.4 needs 3.11. Move to 3.11 or newer when you can. 3.10

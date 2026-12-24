@@ -56,6 +56,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Callable, Optional
 
+from .disconnected import lift_placeholders
 from .journal import file_hash
 from .media_clock import drop_per_minute, smpte_label
 from .media_intel import media_src_to_path
@@ -278,6 +279,7 @@ class _Cut:
         if target.stat().st_size > _MAX_FILE_SIZE_BYTES:
             raise ValueError(f"{Path(path).name} is too large to compare")
         root = safe_parse(str(target)).getroot()
+        lift_placeholders(root)
         self.res = _Resources(root)
         project = next((p for event in root.findall(".//library/event") for p in event.findall("project")
                         if p.find("sequence") is not None), None)

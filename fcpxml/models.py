@@ -815,6 +815,8 @@ class ConnectedClip:
     enabled: bool = True
     # A <timeMap> child: see Clip.retimed (the element is ``clip_type``).
     retimed: bool = False
+    # Final Cut 13 holds it in place while the storyline is edited (see fcpxml.disconnected).
+    disconnected: bool = False
 
     @property
     def duration_seconds(self) -> float:

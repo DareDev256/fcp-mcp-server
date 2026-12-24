@@ -118,6 +118,12 @@ words landed early, by 0.6 s ten minutes into a clip. They land on the frame now
 you used them at those rates. And a clip whose sound you detached in Final Cut Pro 13 was black and silent in previews
 and missing from exports; both halves are read now. Details in [CHANGELOG.md](CHANGELOG.md).
 
+## New in 0.50.0
+
+**Disconnected clips stay put.** Final Cut Pro 13 can disconnect a clip from the storyline so it holds its place in time.
+Every editing tool here now respects that, and names what it kept. Splitting a clip or cutting silence also no longer
+repeats the B-roll connected to it. Details in [CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.49.0
 
 **Snapping cuts to beats keeps your timeline whole.** `mark.snap_to_beats` now rolls each storyline cut: one clip gains

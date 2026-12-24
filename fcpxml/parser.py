@@ -7,6 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from .disconnected import is_disconnected, lift_placeholders
 from .models import (
     MARKER_XML_TAGS,
     Clip,
@@ -212,6 +213,7 @@ class FCPXMLParser:
 
     def _parse_fcpxml(self, root: ET.Element) -> Project:
         """Parse the root fcpxml element."""
+        lift_placeholders(root)
         version = root.get('version', '1.11')
         resources_elem = root.find('resources')
         if resources_elem is not None:
@@ -814,6 +816,7 @@ class FCPXMLParser:
                     timeline_frames=frames_at(local),
                     parent_clock_offset=own_offset + local)
                 if clip:
+                    clip.disconnected = is_disconnected(storyline)
                     record.clips.append(clip)
             elif item.tag == 'gap':
                 record.gaps.append((
@@ -886,6 +889,7 @@ class FCPXMLParser:
             transform=transform, effects=effects, volume_db=self._volume_of(elem),
             enabled=elem.get('enabled', '1') != '0',
             retimed=elem.find('timeMap') is not None,
+            disconnected=is_disconnected(elem),
         )
 
         connected.markers.extend(
