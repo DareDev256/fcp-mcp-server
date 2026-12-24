@@ -109,3 +109,17 @@ def test_a_use_that_would_lose_something_is_refused(tmp_path, use):
     with pytest.raises(ValueError, match="Nothing was written"):
         modifier.flatten_compound_clip(_FIRST)
     assert _spine(modifier) == before
+
+
+@pytest.mark.parametrize("name", ["Intro", "Intro again"])
+def test_a_compound_in_a_loaded_file_is_found_by_name(tmp_path, name):
+    modifier = _modifier(tmp_path)
+    assert len(modifier.flatten_compound_clip(name)) == 2
+
+
+def test_a_name_shared_by_two_uses_is_refused(tmp_path):
+    modifier = _modifier(tmp_path, _DOC.replace('name="Intro again"', 'name="Intro"'))
+    before = _spine(modifier)
+    with pytest.raises(ValueError, match="clip_path"):
+        modifier.flatten_compound_clip("Intro")
+    assert _spine(modifier) == before

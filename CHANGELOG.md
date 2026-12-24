@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **`flatten_compound_clip` finds compound clips.** On a file read from disk it answered `Clip not found` for every
+  compound's name, including one `create_compound_clip` had just made. For anyone flattening by name or ID.
 - **Flattening one use of a compound clip no longer breaks the others.** `flatten_compound_clip` removed the compound's
   media even when another clip still pointed to it. For anyone who uses a compound clip more than once.
 - **Flattening keeps the timing inside the compound, and refuses what it cannot carry.** A transition inside the

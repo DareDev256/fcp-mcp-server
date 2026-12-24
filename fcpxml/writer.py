@@ -4301,13 +4301,22 @@ class FCPXMLModifier:
         back in the main spine at the ref-clip's position.
 
         Args:
-            ref_clip_id: ID of the ref-clip to flatten.
+            ref_clip_id: ID, name or clip_path of the ref-clip to flatten.
 
         Returns:
             List of extracted clip elements now in the main spine.
         """
         spine = self._get_spine()
-        ref_clip = self._require_clip(ref_clip_id)
+        # The clip index holds no ref-clips, so look them up on the spine.
+        named = [
+            e for e in spine.findall('ref-clip')
+            if ref_clip_id in (e.get('id'), e.get('name'))
+        ]
+        if len(named) > 1:
+            raise ValueError(
+                f"More than one compound clip is called {ref_clip_id}; pass a clip_path"
+            )
+        ref_clip = named[0] if named else self._require_clip(ref_clip_id)
         if ref_clip.tag != 'ref-clip':
             raise ValueError(f"Element is not a ref-clip: {ref_clip_id}")
 

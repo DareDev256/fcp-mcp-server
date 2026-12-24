@@ -2055,7 +2055,7 @@ def _legacy_tool_list() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "filepath": {"type": "string", "description": "Path to FCPXML file"},
-                    "ref_clip_id": {"type": "string", "description": "ID of the ref-clip to flatten"},
+                    "ref_clip_id": {"type": "string", "description": "ID, name or clip_path of the ref-clip to flatten"},
                     "output_path": {"type": "string", "description": "Output path"},
                 },
                 "required": ["filepath", "ref_clip_id"]
