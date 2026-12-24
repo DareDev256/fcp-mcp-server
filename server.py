@@ -1654,7 +1654,7 @@ def _legacy_tool_list() -> list[Tool]:
         ),
         Tool(
             name="snap_to_beats",
-            description="Align cuts to nearest beat markers for music-synced edits. Works on spine cuts and on connected clips lane by lane (a music video keeps its whole edit on lanes). Moving a connected clip does not ripple the clips after it; a move that would collide with a neighbour in the same lane is skipped and reported.",
+            description="Align cuts to nearest beat markers for music-synced edits. A spine cut is rolled: one clip gains the frames the other gives up, so the timeline keeps its length; a cut without spare media is skipped and reported. Connected clips snap lane by lane (a music video keeps its whole edit on lanes). Moving a connected clip does not ripple the clips after it; a move that would collide with a neighbour in the same lane is skipped and reported.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -3740,76 +3740,21 @@ async def handle_snap_to_beats(arguments: dict) -> Sequence[TextContent]:
     if not project.timelines:
         return _no_timeline()
 
-    tl = project.primary_timeline
-    fps = tl.frame_rate
-
-    markers = list(tl.markers)
-    for clip in tl.clips:
-        markers.extend(clip.markers)
-
     modifier = FCPXMLModifier(filepath)
-    # The connected path reads markers straight off the XML in exact
-    # rationals and normalises them to timeline-relative seconds, because a
-    # connected timeline's markers live on the gap or on the clips
-    # themselves and its offsets start at 3600s.  The spine path keeps the
-    # parser-derived list it has always used, unchanged.
-    connected_marker_times = modifier.timeline_marker_seconds()
-
-    if not markers and not connected_marker_times:
+    # Markers are read straight off the XML in exact rationals: seconds as
+    # floats wrote cut times that sat off the frame grid.
+    marker_times = modifier.timeline_marker_seconds()
+    if not marker_times:
         return _text_result("No markers found. Use `import_beat_markers` first.")
 
-    marker_times = sorted([m.position.seconds for m in markers])
-
-    spine = modifier._get_spine()
-    adjusted_count = 0
-    total_shift = 0
-
-    clips_list = [c for c in spine if c.tag in ('clip', 'asset-clip', 'video', 'ref-clip')]
-
-    for i, clip in enumerate(clips_list[1:], 1):
-        cut_offset = modifier._parse_time(clip.get('offset', '0s'))
-        cut_seconds = cut_offset.to_seconds()
-
-        best_marker = None
-        best_distance = float('inf')
-
-        for marker_time in marker_times:
-            distance = abs(marker_time - cut_seconds)
-            distance_frames = distance * fps
-
-            if distance_frames <= max_shift:
-                if prefer == "earlier" and marker_time <= cut_seconds:
-                    if distance < best_distance:
-                        best_distance = distance
-                        best_marker = marker_time
-                elif prefer == "later" and marker_time >= cut_seconds:
-                    if distance < best_distance:
-                        best_distance = distance
-                        best_marker = marker_time
-                elif prefer == "nearest":
-                    if distance < best_distance:
-                        best_distance = distance
-                        best_marker = marker_time
-
-        if best_marker is not None and best_distance > 0.001:
-            shift = best_marker - cut_seconds
-            shift_frames = round(shift * rational_fps(fps))
-
-            prev_clip = clips_list[i - 1]
-            prev_dur = modifier._parse_time(prev_clip.get('duration', '0s'))
-            new_prev_dur = prev_dur + modifier._parse_time(f"{shift}s")
-            prev_clip.set('duration', new_prev_dur.to_fcpxml())
-
-            new_offset = modifier._parse_time(f"{best_marker}s")
-            clip.set('offset', new_offset.to_fcpxml())
-
-            adjusted_count += 1
-            total_shift += abs(shift_frames)
-
-    # Connected clips (lanes) — the shape a music video actually has, where
-    # the spine loop above sees nothing at all.
+    spine = modifier.snap_spine_cuts(
+        marker_seconds=marker_times,
+        max_shift_frames=max_shift,
+        prefer=prefer,
+    )
+    # Connected clips (lanes) — the shape a music video actually has.
     connected = modifier.snap_connected_clips(
-        marker_seconds=connected_marker_times,
+        marker_seconds=marker_times,
         max_shift_frames=max_shift,
         prefer=prefer,
         include_audio_lanes=arguments.get("include_audio_lanes", False),
@@ -3817,10 +3762,9 @@ async def handle_snap_to_beats(arguments: dict) -> Sequence[TextContent]:
 
     modifier.save(output_path)
 
-    spine_considered = max(0, len(clips_list) - 1)
-    considered = spine_considered + connected['considered']
-    moved = adjusted_count + len(connected['moved'])
-    total_shift += sum(abs(m['shift_frames']) for m in connected['moved'])
+    considered = spine['considered'] + connected['considered']
+    moved = len(spine['moved']) + len(connected['moved'])
+    total_shift = sum(abs(m['shift_frames']) for m in spine['moved'] + connected['moved'])
     avg_shift = total_shift / moved if moved else 0
 
     return _text_result(
@@ -3831,21 +3775,17 @@ async def handle_snap_to_beats(arguments: dict) -> Sequence[TextContent]:
             considered=considered,
             moved=moved,
             avg_shift=avg_shift,
-            spine_considered=spine_considered,
-            spine_moved=adjusted_count,
+            spine=spine,
             connected=connected,
-            # The XML-derived list is the complete one; marker_times is the
-            # parser-derived list the spine path has always used and covers
-            # the same markers, so adding them would double-count.
-            marker_count=len(connected_marker_times) or len(marker_times),
+            marker_count=len(marker_times),
         )
     )
 
 
 def _format_snap_report(
     *, output_path: str, max_shift: int, prefer: str, considered: int,
-    moved: int, avg_shift: float, spine_considered: int, spine_moved: int,
-    connected: dict, marker_count: int,
+    moved: int, avg_shift: float, spine: dict, connected: dict,
+    marker_count: int,
 ) -> str:
     """Render the snap_to_beats result, including everything that did NOT move.
 
@@ -3855,9 +3795,10 @@ def _format_snap_report(
     result as one that did, so every considered cut is accounted for in
     exactly one bucket below and the headline states the count either way.
     """
-    aligned = connected['already_aligned']
-    out_of_range = connected['out_of_range']
-    skipped = connected['skipped']
+    aligned = spine['already_aligned'] + connected['already_aligned']
+    out_of_range = spine['out_of_range'] + connected['out_of_range']
+    skipped = spine['skipped'] + connected['skipped']
+    moved_rows = spine['moved'] + connected['moved']
 
     if considered == 0:
         headline = (
@@ -3876,15 +3817,15 @@ def _format_snap_report(
         "",
         "## Summary",
         f"- **Cuts Considered**: {considered}"
-        + (f" ({spine_considered} on the spine, {connected['considered']} connected"
+        + (f" ({spine['considered']} on the spine, {connected['considered']} connected"
            f" across lanes {', '.join(str(x) for x in connected['lanes'])})"
            if connected['considered'] else ""),
         f"- **Cuts Moved**: {moved}"
-        + (f" ({spine_moved} on the spine, {len(connected['moved'])} connected)"
+        + (f" ({len(spine['moved'])} on the spine, {len(connected['moved'])} connected)"
            if connected['considered'] else ""),
         f"- **Already On A Beat**: {len(aligned)}",
         f"- **No Marker Within {max_shift} Frames**: {len(out_of_range)}",
-        f"- **Skipped (would collide)**: {len(skipped)}",
+        f"- **Skipped**: {len(skipped)}",
         f"- **Markers Available**: {marker_count}",
         f"- **Preference**: {prefer}",
         f"- **Average Shift**: {avg_shift:.1f} frames",
@@ -3898,13 +3839,13 @@ def _format_snap_report(
             "Pass `include_audio_lanes` to snap them too._",
         ]
 
-    if connected['moved']:
+    if moved_rows:
         lines += ["", "## Moved", ""]
         lines.append(_markdown_table(
             ["Clip", "Lane", "From", "To", "Shift"],
             [[m['name'], str(m['lane']), f"{m['at_seconds']:.3f}s",
               f"{m['to_seconds']:.3f}s", f"{m['shift_frames']:+d}f"]
-             for m in connected['moved']],
+             for m in moved_rows],
         ))
 
     if skipped:

@@ -286,6 +286,10 @@ lives on lanes. `snap_to_beats` and `detect_flash_frames` work on that shape:
 snapping runs lane by lane, does not ripple the clips after the one it moves,
 skips (and names) any move that would collide with a neighbour in the same
 lane, and leaves the audio bed alone unless you pass `include_audio_lanes`.
+On the primary storyline a cut is rolled: one clip gains the frames the other
+gives up, picture and sound together, so the timeline keeps its length and a
+split edit keeps its overlap. A cut without spare media, next to a transition,
+or beside a retimed or rate-conformed clip is skipped and named.
 It reports cuts considered, moved, already on a beat, out of reach, and
 skipped — so "nothing moved" is something you are told rather than something
 you discover in Final Cut.
