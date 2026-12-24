@@ -1980,7 +1980,7 @@ def test_recalculate_offsets_sequential():
             <library><event name="T"><project name="T">
                 <sequence format="r1" duration="4800/2400s">
                     <spine>
-                        <asset-clip ref="r1" offset="9999/2400s" name="A"
+                        <asset-clip ref="r1" offset="0s" name="A"
                                     start="0s" duration="2400/2400s"/>
                         <asset-clip ref="r1" offset="9999/2400s" name="B"
                                     start="0s" duration="1200/2400s"/>

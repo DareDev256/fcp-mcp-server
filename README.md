@@ -118,6 +118,12 @@ words landed early, by 0.6 s ten minutes into a clip. They land on the frame now
 you used them at those rates. And a clip whose sound you detached in Final Cut Pro 13 was black and silent in previews
 and missing from exports; both halves are read now. Details in [CHANGELOG.md](CHANGELOG.md).
 
+## New in 0.51.0
+
+**Multicam, synchronized and title clips stay in line.** Editing a storyline that holds one used to leave it behind while
+the clips after it moved. Now everything shifts together, and beat markers land on any clip. If you cut one of those with
+an earlier version, check it for overlaps. Details in [CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.50.0
 
 **Disconnected clips stay put.** Final Cut Pro 13 can disconnect a clip from the storyline so it holds its place in time.

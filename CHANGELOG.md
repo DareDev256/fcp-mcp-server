@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+Minor release: edits on a storyline that holds a title, multicam, synchronized or audition clip now write different,
+correct positions. If you cut one of those with an earlier version, check the clips after your edits for overlaps. A
+storyline of only ordinary clips and gaps that starts at zero is cut as before.
+
+### Fixed
+- **Titles, multicam, synchronized and audition clips on the storyline move with it.** Trim, delete, reorder, insert,
+  silence cuts and the rest shifted ordinary clips and left these where they were, so the storyline overlapped.
+- **`import_beat_markers` and `batch_add_markers` place a marker on any of those clips.** A beat over one stopped the
+  import with an error, and a timeline that opens on one put beats at the wrong time.
+- Connected clips over a title or multicam clip are found, so `snap_to_beats` can move them. A synchronized clip's own
+  sound is still left alone. Clips connected to an audition's pick are not moved yet.
+- Filling a gap or flash frame no longer stretches a clip that sits beyond one of these.
+- Reordering clips keeps the start of a project that begins at 01:00:00:00. It reset the start to zero, which also put
+  a disconnected clip an hour off.
+- A transition keeps to its cut through every edit. Reordering counted its length as storyline time and left a hole.
+  One left first or last becomes a fade in or out, where it used to start before the timeline or run past its end.
+- Deleting a clip between two transitions keeps the first one. Both stayed on the same cut, and Final Cut then pushed
+  every later clip by the length of the second.
+- Deleting a clip shortens the timeline's stated length to match.
+
 ## [0.50.0] - 2026-12-24
 
 Minor release: splitting and silence cuts change what they write when something is connected to the clip. If you are

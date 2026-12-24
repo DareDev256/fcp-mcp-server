@@ -48,6 +48,7 @@ from .words import plural
 from .writer import (
     SPINE_ELEMENT_TAGS,
     FCPXMLModifier,
+    _active_story_item,
     _create_asset_element,
     _dtd_insert,
     _sanitize_xml_value,
@@ -604,14 +605,15 @@ def _find_host(
         if child.tag not in SPINE_ELEMENT_TAGS or child.tag == "transition":
             continue
         offset = parse_seconds(child.get("offset", "0s"))
-        duration = parse_seconds(child.get("duration", "0s"))
-        if offset <= absolute < offset + duration:
+        shown = _active_story_item(child)
+        duration = parse_seconds(shown.get("duration", "0s"))
+        if offset <= absolute < offset + duration and shown is child:  # an audition itself holds no connected clip
             return child, False
         end = max(end, offset + duration)
     if absolute < end:
         raise ValueError(
-            f"No spine element covers {float(absolute):.3f}s (the storyline has a hole there "
-            "that is not a <gap>); cannot attach the generated clip."
+            f"Nothing at {float(absolute):.3f}s can hold the generated clip: the storyline has a hole there "
+            "that is not a <gap>, or an audition."
         )
     span = absolute + needed - end
     gap = ET.SubElement(spine, "gap")
