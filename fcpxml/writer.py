@@ -4301,13 +4301,22 @@ class FCPXMLModifier:
         back in the main spine at the ref-clip's position.
 
         Args:
-            ref_clip_id: ID of the ref-clip to flatten.
+            ref_clip_id: ID, name or clip_path of the ref-clip to flatten.
 
         Returns:
             List of extracted clip elements now in the main spine.
         """
         spine = self._get_spine()
-        ref_clip = self._require_clip(ref_clip_id)
+        # The clip index holds no ref-clips, so look them up on the spine.
+        named = [
+            e for e in spine.findall('ref-clip')
+            if ref_clip_id in (e.get('id'), e.get('name'))
+        ]
+        if len(named) > 1:
+            raise ValueError(
+                f"More than one compound clip is called {ref_clip_id}; pass a clip_path"
+            )
+        ref_clip = named[0] if named else self._require_clip(ref_clip_id)
         if ref_clip.tag != 'ref-clip':
             raise ValueError(f"Element is not a ref-clip: {ref_clip_id}")
 
@@ -4330,6 +4339,31 @@ class FCPXMLModifier:
         if inner_spine is None:
             raise ValueError("No spine found in compound clip media")
 
+        # Only a whole, undecorated use can be swapped for its clips.
+        sequence = media_elem.find('sequence')
+        inner_start = self._parse_time(sequence.get('tcStart', '0s'))
+        if (
+            len(ref_clip)
+            or set(ref_clip.keys()) - {'id', 'name', 'ref', 'offset', 'start', 'duration'}
+            or self._parse_time(ref_clip.get('start', '0s')) != inner_start
+            or self._parse_time(ref_clip.get('duration', '0s'))
+            != self._parse_time(sequence.get('duration', '0s'))
+        ):
+            raise ValueError(
+                "This compound clip is trimmed, or has its own settings, markers or "
+                "connected clips, which flattening would lose. Nothing was written."
+            )
+
+        # A compound can be used more than once; its media stays for the others.
+        shared = any(
+            e is not ref_clip and e.get('ref') == media_ref for e in self.root.iter()
+        )
+        if shared and inner_spine.find('.//text-style-def') is not None:
+            raise ValueError(
+                "This compound clip is used more than once and has titles; "
+                "flattening would repeat their text style IDs. Nothing was written."
+            )
+
         # Get insert position
         spine_children = list(spine)
         insert_idx = spine_children.index(ref_clip)
@@ -4341,23 +4375,21 @@ class FCPXMLModifier:
 
         # Extract clips from inner spine into main spine
         extracted = []
-        current_offset = ref_offset
         for child in list(inner_spine):
             new_clip = copy.deepcopy(child)
-            new_clip.set('offset', current_offset.to_fcpxml())
+            # Its own offset, not a running total: transitions overlap their neighbours.
+            inner_offset = self._parse_time(child.get('offset', '0s')) - inner_start
+            new_clip.set('offset', (ref_offset + inner_offset).to_fcpxml())
             spine.insert(insert_idx, new_clip)
             insert_idx += 1
             extracted.append(new_clip)
-            current_offset = current_offset + self._parse_time(
-                child.get('duration', '0s')
-            )
 
             # Index the extracted clip
             clip_name = new_clip.get('name') or new_clip.get('id') or f"flat_{len(self.clips)}"
             self.clips[clip_name] = new_clip
 
         # Clean up media resource
-        if resources is not None:
+        if resources is not None and not shared:
             resources.remove(media_elem)
 
         return extracted
