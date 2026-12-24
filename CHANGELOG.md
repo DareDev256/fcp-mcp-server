@@ -2,13 +2,23 @@
 
 ## [Unreleased]
 
+Minor release: `snap_to_beats` changes its output on the primary storyline. If you are mid-cut and like where your
+snapped cuts landed, finish first. No other operation changes what it writes.
+
 ### Fixed
-- **`snap_to_beats` no longer breaks the primary storyline.** For anyone cutting to music on the spine: moving a cut
-  stretched one clip without trimming the next, which left overlaps or holes, changed the timeline's length and wrote
-  times off the frame grid. Each cut is now a roll edit, so length and sync are kept, and markers and connected items
-  the cut passes over stay where they were on the timeline. This changes its output. A cut next to a transition or a
-  retimed clip, or one that needs media the clip does not have or that cannot be judged (compound, multicam), is
-  skipped and named in the reply.
+- **`snap_to_beats` no longer breaks the primary storyline**, by [@lukeye1215](https://github.com/lukeye1215) (#93).
+  For anyone cutting to music on the spine: moving a cut stretched one clip without trimming the next, which left
+  overlaps or holes, changed the timeline's length and wrote times off the frame grid. Each cut is now a roll edit, so
+  length and sync are kept, and markers and connected items the cut passes over stay where they were on the timeline.
+  A cut next to a transition or a retimed clip, or one that needs media the clip does not have or that cannot be
+  judged (compound, multicam), is skipped and named in the reply.
+- **Sound rolls with the picture.** A split edit (J- or L-cut) keeps the overlap it had. A cut whose sound has no media
+  left, or would run past the clip it overlaps, is skipped and named.
+- A gap, title or still whose own clock starts at 0 can be pulled earlier without a negative time in the file. An
+  animated one is skipped and named, and so is a clip with a rate conform.
+- A synchronized clip keeps its own synced sound when the cut before it moves.
+- Beats that sit on a multicam, synchronized or title clip on the storyline are used, and a timeline that opens on a
+  title reports its cuts at their real time.
 
 ## [0.48.0] - 2026-12-23
 

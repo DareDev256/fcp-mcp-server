@@ -161,6 +161,26 @@ CONNECTED_CLIP_TAGS = ('asset-clip', 'clip', 'video', 'audio', 'title', 'ref-cli
 CONNECTED_STORYLINE_TAGS = ('spine', 'storyline')
 
 
+# Children placed on their host's own clock by ``start``; an anchored item is
+# placed there by its ``offset``.
+_MARKER_ITEM_TAGS = MARKER_XML_TAGS + ('rating', 'keyword', 'analysis-marker', 'hidden-clip-marker')
+
+
+def _exact_time_attr(value: Fraction, frame: Fraction) -> str:
+    """*value* on the sequence's timebase when it is whole frames of it, else
+    exact: a source time may be on the media's own frame grid."""
+    on_grid = (value / frame).denominator == 1
+    return format_seconds(value, frame) if on_grid else format_exact_seconds(value)
+
+
+def _sound_overhang(item: ET.Element) -> Tuple[Fraction, Fraction]:
+    """How far a split edit's sound starts before its picture and runs past it."""
+    start, length = parse_seconds(item.get('start')), parse_seconds(item.get('duration'))
+    begins = parse_seconds(item.get('audioStart', item.get('start')))
+    lasts = parse_seconds(item.get('audioDuration', item.get('duration')))
+    return start - begins, begins + lasts - start - length
+
+
 def _active_story_item(element: ET.Element) -> ET.Element:
     """An audition's first child is the active take, followed by alternatives."""
     return element[0] if element.tag == 'audition' and len(element) else element
@@ -1461,6 +1481,14 @@ class FCPXMLModifier:
         )
         return min(starts) if starts else Fraction(0)
 
+    def _reported_origin(self) -> Fraction:
+        """Zero for the times a snap reply prints: where the first item sits,
+        also when that is a title or a multicam clip, which
+        :meth:`timeline_origin` passes over."""
+        first = next(iter(self._get_spine()), None)
+        origin = self.timeline_origin()
+        return origin if first is None else min(origin, parse_seconds(first.get('offset')))
+
     def timeline_marker_seconds(self) -> list[Fraction]:
         """Every marker position in timeline-relative seconds, sorted.
 
@@ -1487,8 +1515,6 @@ class FCPXMLModifier:
                     positions.append(parse_seconds(child.get('start', '0s')) - origin)
 
         for element in self._get_spine().findall('*'):
-            if element.tag not in SPINE_ELEMENT_TAGS:
-                continue
             collect(
                 element,
                 parse_seconds(element.get('offset', '0s')),
@@ -1552,7 +1578,7 @@ class FCPXMLModifier:
             Every clip in ``considered`` appears in exactly one bucket.
         """
         frame_duration = self._sequence_frame_duration()
-        origin = self.timeline_origin()
+        origin, opens = self.timeline_origin(), self._reported_origin()
         markers = sorted(Fraction(str(m)) if not isinstance(m, Fraction) else m
                          for m in marker_seconds)
         tolerance = max_shift_frames * frame_duration
@@ -1615,7 +1641,7 @@ class FCPXMLModifier:
                     first = next((c for c in element if c.tag != 'transition'), None)
                     name = f"storyline from {first.get('name', first.tag) if first is not None else 'nothing'}"
                 cut = entry['offset'] - origin
-                where = {'name': name, 'lane': lane, 'at_seconds': float(cut)}
+                where = {'name': name, 'lane': lane, 'at_seconds': float(entry['offset'] - opens)}
 
                 best = _nearest_marker(markers, cut, tolerance, prefer)
                 if best is None:
@@ -1676,7 +1702,7 @@ class FCPXMLModifier:
                 entry['offset'] = new_offset
                 report['moved'].append({
                     **where,
-                    'to_seconds': float(new_offset - origin),
+                    'to_seconds': float(new_offset - opens),
                     'shift_frames': shift_frames,
                 })
 
@@ -1694,6 +1720,7 @@ class FCPXMLModifier:
         from the other. The timeline keeps its length, nothing after the cut
         moves, and the incoming clip's ``start`` moves with its ``offset``,
         so every frame still on screen is the one that was there before.
+        Sound rolls with the picture: a split edit keeps the overlap it had.
 
         A roll that needs media the clip does not have, or whose media range
         this cannot read, is skipped and reported, never forced. Markers and
@@ -1706,7 +1733,7 @@ class FCPXMLModifier:
         and ``lane`` is 0.
         """
         frame = self._sequence_frame_duration()
-        origin = self.timeline_origin()
+        origin, opens = self.timeline_origin(), self._reported_origin()
         markers = sorted(m if isinstance(m, Fraction) else Fraction(str(m))
                          for m in marker_seconds)
         report: Dict[str, Any] = {
@@ -1723,7 +1750,7 @@ class FCPXMLModifier:
             report['considered'] += 1
             cut = parse_seconds(incoming.get('offset', '0s')) - origin
             where = {'name': incoming.get('name', incoming.tag), 'lane': 0,
-                     'at_seconds': float(cut)}
+                     'at_seconds': float(cut + origin - opens)}
 
             best = _nearest_marker(markers, cut, max_shift_frames * frame, prefer)
             if best is None:
@@ -1743,20 +1770,21 @@ class FCPXMLModifier:
             if any(item.tag == 'transition' for item in around):
                 reason = 'next to a transition'
             else:
-                reason = self._roll_obstacle(outgoing, incoming, shift, frame)
+                reason = self._roll_obstacle(items, index, shift, frame)
             if reason:
                 report['skipped'].append({**where, 'reason': reason})
                 continue
             self._roll_cut(outgoing, incoming, shift, frame)
             report['moved'].append({
-                **where, 'to_seconds': float(cut + shift), 'shift_frames': shift_frames,
+                **where, 'to_seconds': float(cut + shift + origin - opens), 'shift_frames': shift_frames,
             })
         return report
 
     def _roll_obstacle(
-        self, outgoing: ET.Element, incoming: ET.Element, shift: Fraction, frame: Fraction,
+        self, items: List[ET.Element], index: int, shift: Fraction, frame: Fraction,
     ) -> Optional[str]:
-        """Why the cut between two spine items cannot roll by *shift*, or None."""
+        """Why the cut before spine item *index* cannot roll by *shift*, or None."""
+        outgoing, incoming = items[index - 1], items[index]
         resources = _resource_index(self.root)
         for item in (outgoing, incoming):
             name = item.get('name', item.tag)
@@ -1774,26 +1802,64 @@ class FCPXMLModifier:
         if out_end != parse_seconds(incoming.get('offset')):
             return f"does not meet the end of {outgoing.get('name', outgoing.tag)}"
 
+        def conformed(item: ET.Element) -> bool:
+            return any(c.get('scaleEnabled', '1') != '0' for c in item.findall('conform-rate'))
+
+        if conformed(incoming):
+            # its in point would move, and that is not written in sequence time
+            return f"{incoming.get('name', incoming.tag)} is rate-conformed"
+
         shrinking, growing = (incoming, outgoing) if shift > 0 else (outgoing, incoming)
-        if parse_seconds(shrinking.get('duration')) - abs(shift) < frame:
-            return f"would leave {shrinking.get('name', shrinking.tag)} under one frame"
+        short, left = shrinking.get('name', shrinking.tag), parse_seconds(shrinking.get('duration')) - abs(shift)
+        if left < frame:
+            return f"would leave {short} under one frame"
+        if parse_seconds(shrinking.get('audioDuration', shrinking.get('duration'))) - abs(shift) < frame:
+            return f"would leave the sound of {short} under one frame"
+        at = items.index(shrinking)
+        for neighbour, side in ((at - 1, 1), (at + 1, 0)):
+            if 0 <= neighbour < len(items) and _sound_overhang(items[neighbour])[side] >= max(left, frame):
+                other = items[neighbour]
+                return f"the sound of {other.get('name', other.tag)} would run past {short}"
 
         name = growing.get('name', growing.tag)
+        start = parse_seconds(growing.get('start'))
+        synthesised = growing.tag in ('gap', 'title') or (
+            growing.tag == 'video' and _media_bounds(growing, resources) is None)
+        if synthesised and start + shift < 0 and any(
+                child.find('.//keyframe') is not None for child in growing if child.get('lane') is None):
+            return f"{name} is animated and has no time before its in point"
         if growing.tag in ('gap', 'title'):
             return None  # synthesised, so there is always more of it
         resource = resources.get(growing.get('ref', ''))
-        conformed = any(c.get('scaleEnabled', '1') != '0' for c in growing.findall('conform-rate'))
-        if growing.tag not in ('asset-clip', 'video', 'audio') or resource is None or conformed:
+        if growing.tag not in ('asset-clip', 'video', 'audio') or resource is None or conformed(growing):
             return f"cannot tell how much media {name} has to spare"
         bounds = _media_bounds(growing, resources)
         if bounds is None:
             return None  # a still or a generator
-        start = parse_seconds(growing.get('start', '0s'))
-        if shift > 0 and start + parse_seconds(growing.get('duration')) + shift > bounds[1]:
+        end = start + parse_seconds(growing.get('duration'))
+        lead, lag = _sound_overhang(growing)
+        if shift > 0 and end + shift > bounds[1]:
             return f"{name} has no media past its out point"
         if shift < 0 and start + shift < bounds[0]:
             return f"{name} has no media before its in point"
+        if shift > 0 and end + lag + shift > bounds[1]:
+            return f"{name} has no sound past its out point"
+        if shift < 0 and start - lead + shift < bounds[0]:
+            return f"{name} has no sound before its in point"
         return None
+
+    @staticmethod
+    def _add_head_room(item: ET.Element, frame: Fraction) -> None:
+        """Start *item*'s own clock an hour later, as Final Cut writes a gap or
+        a title. Everything on that clock moves with it, so nothing changes."""
+        hour = to_frames(Fraction(3600), frame) * frame
+        item.set('start', _exact_time_attr(parse_seconds(item.get('start')) + hour, frame))
+        for child in item:
+            if child.tag in _MARKER_ITEM_TAGS:
+                if child.get('start') is not None:
+                    child.set('start', _exact_time_attr(parse_seconds(child.get('start')) + hour, frame))
+            elif child.get('lane') is not None or child.get('offset') is not None:
+                child.set('offset', _exact_time_attr(parse_seconds(child.get('offset')) + hour, frame))
 
     @staticmethod
     def _roll_cut(
@@ -1801,13 +1867,14 @@ class FCPXMLModifier:
     ) -> None:
         """Move the cut between two adjacent spine items by *shift* seconds."""
         def write(value: Fraction) -> str:
-            # Source times may be on the media's own frame grid; keep them exact.
-            on_grid = (value / frame).denominator == 1
-            return format_seconds(value, frame) if on_grid else format_exact_seconds(value)
+            return _exact_time_attr(value, frame)
 
         def clock(item: ET.Element) -> Fraction:
             """What to add to a time on *item*'s local clock to get timeline time."""
             return parse_seconds(item.get('offset')) - parse_seconds(item.get('start', '0s'))
+
+        if incoming.tag in ('gap', 'title', 'video') and parse_seconds(incoming.get('start')) + shift < 0:
+            FCPXMLModifier._add_head_room(incoming, frame)
 
         # A roll changes neither clock, so these hold before and after it.
         out_clock, in_clock = clock(outgoing), clock(incoming)
@@ -1816,6 +1883,12 @@ class FCPXMLModifier:
         incoming.set('duration', write(parse_seconds(incoming.get('duration')) - shift))
         incoming.set('offset', write(cut))
         incoming.set('start', write(cut - in_clock))
+        # A split edit writes its sound out; roll that edge by the same frames.
+        if outgoing.get('audioDuration') is not None:
+            outgoing.set('audioDuration', write(parse_seconds(outgoing.get('audioDuration')) + shift))
+        if incoming.get('audioDuration') is not None:
+            incoming.set('audioStart', write(parse_seconds(incoming.get('audioStart')) + shift))
+            incoming.set('audioDuration', write(parse_seconds(incoming.get('audioDuration')) - shift))
 
         source, target = (incoming, outgoing) if shift > 0 else (outgoing, incoming)
         source_clock, target_clock = (
@@ -1823,10 +1896,11 @@ class FCPXMLModifier:
         for child in list(source):
             if child.tag in MARKER_XML_TAGS:
                 attr = 'start'
-            elif child.get('lane') not in (None, '0'):
+            elif child.get('lane') not in (None, '0') and source.tag != 'sync-clip' and not (
+                    source.tag == 'clip' and child.tag == 'audio'):
                 attr = 'offset'
             else:
-                continue
+                continue  # what the clip itself plays, synced sound included, stays in it
             at = parse_seconds(child.get(attr, '0s')) + source_clock
             # Only what the cut passed over: an item already anchored
             # outside its clip is not this edit's to move.

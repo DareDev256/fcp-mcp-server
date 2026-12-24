@@ -118,6 +118,13 @@ words landed early, by 0.6 s ten minutes into a clip. They land on the frame now
 you used them at those rates. And a clip whose sound you detached in Final Cut Pro 13 was black and silent in previews
 and missing from exports; both halves are read now. Details in [CHANGELOG.md](CHANGELOG.md).
 
+## New in 0.49.0
+
+**Snapping cuts to beats keeps your timeline whole.** `mark.snap_to_beats` now rolls each storyline cut: one clip gains
+the frames the other gives up, sound included, so nothing after it moves and the length stays the same. A cut it cannot
+roll exactly is left alone and named. By [@lukeye1215](https://github.com/lukeye1215). This changes the tool's output;
+details in [CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.45.0
 
 **Ask for the project you have open.** `watch.fetch_open_project` presses `File > Export XML` for you, saves the file
@@ -494,7 +501,7 @@ Want to try builds before they ship? Say so in the email — pre-release wheels 
 
 ## Status & Contributing
 
-**Actively maintained** — live-verified against FCP 12.2, with external contributions already merged and credited: [@mikegrant25](https://github.com/mikegrant25) (sandbox security fix, #6), [@RossKeddy](https://github.com/RossKeddy) (reported the `preview_render` output-path bypass, [GHSA-wcpc-pq5j-rgff](https://github.com/DareDev256/fcp-mcp-server/security/advisories/GHSA-wcpc-pq5j-rgff), fixed in 0.36.1), [@jardelapp](https://github.com/jardelapp) (audio duration probing, #7), [@ICeZer0](https://github.com/ICeZer0) (audio enhancements, media replacement and marker editing, #62), [@Bouliw](https://github.com/Bouliw) (Final Cut Pro Trial support, #56), [@AyushPaul26](https://github.com/AyushPaul26) (the 59.94p contact-sheet test, #81), and Marty Hou, documentary editor, who reported the v0.19.2–0.21.0 packaging failure by email. The diagnosis he forwarded was produced with Claude on his own machine, checked against the published artifacts rather than from memory, and held on every point — his words, recorded here the way he asked for them.
+**Actively maintained** — live-verified against FCP 12.2, with external contributions already merged and credited: [@mikegrant25](https://github.com/mikegrant25) (sandbox security fix, #6), [@RossKeddy](https://github.com/RossKeddy) (reported the `preview_render` output-path bypass, [GHSA-wcpc-pq5j-rgff](https://github.com/DareDev256/fcp-mcp-server/security/advisories/GHSA-wcpc-pq5j-rgff), fixed in 0.36.1), [@jardelapp](https://github.com/jardelapp) (audio duration probing, #7), [@ICeZer0](https://github.com/ICeZer0) (audio enhancements, media replacement and marker editing, #62), [@Bouliw](https://github.com/Bouliw) (Final Cut Pro Trial support, #56), [@AyushPaul26](https://github.com/AyushPaul26) (the 59.94p contact-sheet test, #81), [@lukeye1215](https://github.com/lukeye1215) (beat snapping as roll edits, #93), and Marty Hou, documentary editor, who reported the v0.19.2–0.21.0 packaging failure by email. The diagnosis he forwarded was produced with Claude on his own machine, checked against the published artifacts rather than from memory, and held on every point — his words, recorded here the way he asked for them.
 
 PRs welcome. If you're a video editor who codes (or a coder who edits), let's build this together.
 
