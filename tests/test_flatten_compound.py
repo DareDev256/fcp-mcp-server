@@ -82,3 +82,30 @@ def test_shared_compound_with_titles_is_refused(tmp_path):
     with pytest.raises(ValueError, match="text style"):
         modifier.flatten_compound_clip(_FIRST)
     assert _spine(modifier) == before
+
+
+def test_a_transition_inside_the_compound_does_not_move_the_clips(tmp_path):
+    doc = _DOC.replace(
+        '<asset-clip ref="r2" offset="2s"',
+        '<transition name="Cross Dissolve" offset="1s" duration="2s"/>\n'
+        '          <asset-clip ref="r2" offset="2s"',
+    )
+    modifier = _modifier(tmp_path, doc)
+    modifier.flatten_compound_clip(_FIRST)
+    assert _seconds(modifier)[:3] == [("one", 0), ("Cross Dissolve", 1), ("two", 2)]
+
+
+@pytest.mark.parametrize("use", [
+    '<ref-clip ref="r3" offset="0s" name="Intro" start="1s" duration="3s"/>',
+    '<ref-clip ref="r3" offset="0s" name="Intro" duration="3s"/>',
+    '<ref-clip ref="r3" offset="0s" name="Intro" duration="4s" enabled="0"/>',
+    '<ref-clip ref="r3" offset="0s" name="Intro" duration="4s">'
+    '<marker start="1s" duration="1/25s" value="note"/></ref-clip>',
+])
+def test_a_use_that_would_lose_something_is_refused(tmp_path, use):
+    doc = _DOC.replace('<ref-clip ref="r3" offset="0s" name="Intro" duration="4s"/>', use)
+    modifier = _modifier(tmp_path, doc)
+    before = _spine(modifier)
+    with pytest.raises(ValueError, match="Nothing was written"):
+        modifier.flatten_compound_clip(_FIRST)
+    assert _spine(modifier) == before

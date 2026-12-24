@@ -5,6 +5,9 @@
 ### Fixed
 - **Flattening one use of a compound clip no longer breaks the others.** `flatten_compound_clip` removed the compound's
   media even when another clip still pointed to it. For anyone who uses a compound clip more than once.
+- **Flattening keeps the timing inside the compound, and refuses what it cannot carry.** A transition inside the
+  compound no longer pushes the clips after it later. A trimmed compound clip, or one with its own markers or connected
+  clips, is now refused instead of being flattened without them. For anyone who flattens compounds edited in Final Cut.
 
 ## [0.51.0] - 2026-12-24
 

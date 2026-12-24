@@ -4330,6 +4330,21 @@ class FCPXMLModifier:
         if inner_spine is None:
             raise ValueError("No spine found in compound clip media")
 
+        # Only a whole, undecorated use can be swapped for its clips.
+        sequence = media_elem.find('sequence')
+        inner_start = self._parse_time(sequence.get('tcStart', '0s'))
+        if (
+            len(ref_clip)
+            or set(ref_clip.keys()) - {'id', 'name', 'ref', 'offset', 'start', 'duration'}
+            or self._parse_time(ref_clip.get('start', '0s')) != inner_start
+            or self._parse_time(ref_clip.get('duration', '0s'))
+            != self._parse_time(sequence.get('duration', '0s'))
+        ):
+            raise ValueError(
+                "This compound clip is trimmed, or has its own settings, markers or "
+                "connected clips, which flattening would lose. Nothing was written."
+            )
+
         # A compound can be used more than once; its media stays for the others.
         shared = any(
             e is not ref_clip and e.get('ref') == media_ref for e in self.root.iter()
@@ -4351,16 +4366,14 @@ class FCPXMLModifier:
 
         # Extract clips from inner spine into main spine
         extracted = []
-        current_offset = ref_offset
         for child in list(inner_spine):
             new_clip = copy.deepcopy(child)
-            new_clip.set('offset', current_offset.to_fcpxml())
+            # Its own offset, not a running total: transitions overlap their neighbours.
+            inner_offset = self._parse_time(child.get('offset', '0s')) - inner_start
+            new_clip.set('offset', (ref_offset + inner_offset).to_fcpxml())
             spine.insert(insert_idx, new_clip)
             insert_idx += 1
             extracted.append(new_clip)
-            current_offset = current_offset + self._parse_time(
-                child.get('duration', '0s')
-            )
 
             # Index the extracted clip
             clip_name = new_clip.get('name') or new_clip.get('id') or f"flat_{len(self.clips)}"
