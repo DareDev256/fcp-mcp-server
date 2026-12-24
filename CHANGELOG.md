@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.50.0] - 2026-12-24
 
 Minor release: splitting and silence cuts change what they write when something is connected to the clip. If you are
 mid-cut, know that B-roll they used to repeat now appears once.
