@@ -11,6 +11,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .disconnected import lift_placeholders
 from .media_clock import drop_per_minute, smpte_label
 from .media_intel import file_in_point, media_src_to_path
 from .models import MARKER_XML_TAGS, Timeline, timeline_position
@@ -18,7 +19,7 @@ from .parser import FCPXMLParser, played_by
 from .rational import is_ntsc_rate, nominal_fps, rational_fps
 from .safe_xml import safe_parse, serialize_xml
 from .words import plural
-from .writer import _sanitize_xml_value
+from .writer import _dtd_insert, _sanitize_xml_value
 
 
 def _to_frames(seconds: float, frame_rate: float) -> int:
@@ -242,6 +243,7 @@ class DaVinciExporter:
         self.omitted: List[str] = []
         self.tree = safe_parse(source_path)
         self.root = self.tree.getroot()
+        lift_placeholders(self.root, _dtd_insert)
         self.parser = FCPXMLParser()
         self.project = self.parser.parse_file(source_path)
 
@@ -267,7 +269,8 @@ class DaVinciExporter:
         root.set('version', '1.9')
 
         # Strip attributes that cause Resolve issues
-        unsupported_attrs = ['mcClipAngle', 'modDate', 'colorProcessing']
+        unsupported_attrs = ['mcClipAngle', 'modDate', 'colorProcessing',
+                             'flags']  # FCPXML 1.15: a disconnected clip
         for elem in root.iter():
             for attr in unsupported_attrs:
                 if attr in elem.attrib:
