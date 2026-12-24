@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **Python 3.13, 3.14 and 3.15 are tested** on every change; until now 3.12 was the newest. Python 3.10 still installs
+  and is still tested, but its last MCP SDK is 2.3.0: SDK 2.4 needs 3.11. Move to 3.11 or newer when you can. 3.10
+  will be dropped, with notice here, in the first release that needs something the newer SDK adds.
+- Two tests skip with a reason on a Mac without a working clang or the FCPXML 1.14 DTD, instead of failing.
+
 ## [0.49.0] - 2026-12-23
 
 Minor release: `snap_to_beats` changes its output on the primary storyline. If you are mid-cut and like where your
