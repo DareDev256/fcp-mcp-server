@@ -3334,7 +3334,8 @@ class FCPXMLModifier:
             # Update for next iteration
             current_offset = current_offset + segment_duration
             current_start = current_start + segment_duration
-        self._share_connected(clip, new_clips)
+        if new_clips:
+            self._share_connected(clip, new_clips)
 
         # Update clip index: remove stale original entry, add split entries
         self.clips.pop(clip_id, None)

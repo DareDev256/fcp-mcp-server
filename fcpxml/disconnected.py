@@ -16,7 +16,7 @@ from __future__ import annotations
 import contextvars
 import xml.etree.ElementTree as ET
 from fractions import Fraction
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterable, List, NamedTuple, Optional
 
 from .rational import parse_seconds
 
@@ -54,19 +54,47 @@ def _time(value: Fraction) -> str:
     return f'{value.numerator}s' if value.denominator == 1 else f'{value.numerator}/{value.denominator}s'
 
 
-def _host_at(at: Fraction, hosts: List[ET.Element]) -> Optional[ET.Element]:
-    """The storyline item playing at *at*; past the end the last one, before the start the first."""
+class _Host(NamedTuple):
+    """A storyline item things can hang from. In an audition that is its pick, which plays at the audition's place."""
+
+    elem: ET.Element
+    at: Fraction
+    start: Fraction
+
+    def place(self, item: ET.Element) -> Fraction:
+        """Where *item*, hanging from this, plays on the timeline."""
+        return self.at - self.start + parse_seconds(item.get('offset', '0s'))
+
+
+def _hosts(items: Iterable[ET.Element], origin: Fraction) -> List[_Host]:
+    """The storyline items among *items*. One that writes no offset plays where the one before it ends."""
+    found, running = [], origin
+    for item in items:
+        if item.tag == 'transition':
+            continue
+        pick = item[0] if item.tag == 'audition' and len(item) else item
+        at = parse_seconds(item.get('offset')) if item.get('offset') is not None else running
+        found.append(_Host(pick, at, parse_seconds(pick.get('start', '0s'))))
+        running = at + parse_seconds(pick.get('duration', '0s'))
+    return found
+
+
+def _host_at(at: Fraction, hosts: List[_Host]) -> Optional[_Host]:
+    """The one playing at *at*; past the end the last, before the start the first."""
     found = None
     for host in hosts:
-        if found is None or parse_seconds(host.get('offset', '0s')) <= at:
+        if found is None or host.at <= at:
             found = host
     return found
 
 
-def _hang(item: ET.Element, host: ET.Element, at: Fraction, insert: Insert) -> None:
-    item.set('offset', _time(
-        at - parse_seconds(host.get('offset', '0s')) + parse_seconds(host.get('start', '0s'))))
-    insert(host, item)
+def _hang(item: ET.Element, host: _Host, at: Fraction, insert: Insert) -> None:
+    item.set('offset', _time(at - host.at + host.start))
+    insert(host.elem, item)
+
+
+def _origin(sequence: ET.Element) -> Fraction:
+    return parse_seconds(sequence.get('tcStart', '0s'))
 
 
 def lift_placeholders(root: ET.Element, insert: Insert = ET.Element.append) -> None:
@@ -76,12 +104,13 @@ def lift_placeholders(root: ET.Element, insert: Insert = ET.Element.append) -> N
         if spine is None:
             continue
         gaps = [item for item in spine if item.tag == 'gap' and item.get('flags') == '2']
-        hosts = [item for item in spine if item.tag != 'transition' and not any(item is gap for gap in gaps)]
+        hosts = _hosts((item for item in spine if not any(item is gap for gap in gaps)), _origin(sequence))
         if not hosts:
             continue  # nothing else to hang them from
         for gap in gaps:
+            held = _hosts([gap], Fraction(0))[0]
             for item in [child for child in gap if child.get('lane') not in (None, '0')]:
-                at = _place(item, gap)
+                at = held.place(item)
                 gap.remove(item)
                 _hang(item, _host_at(at, hosts), at, insert)
             spine.remove(gap)
@@ -93,14 +122,9 @@ def _name(item: ET.Element) -> str:
     return next((child.get('name') for child in item if child.get('name')), item.tag)
 
 
-def _place(item: ET.Element, host: ET.Element) -> Fraction:
-    return (parse_seconds(host.get('offset', '0s')) - parse_seconds(host.get('start', '0s'))
-            + parse_seconds(item.get('offset', '0s')))
-
-
 class _Item:
-    def __init__(self, item: ET.Element, spine: ET.Element, at: Fraction):
-        self.item, self.spine, self.at = item, spine, at
+    def __init__(self, item: ET.Element, spine: ET.Element, origin: Fraction, at: Fraction):
+        self.item, self.spine, self.origin, self.at = item, spine, origin, at
 
 
 class Held:
@@ -113,12 +137,14 @@ class Held:
         self.items: Dict[str, _Item] = {}
         for sequence in root.iter('sequence'):
             spine = sequence.find('spine')
-            for host in (spine if spine is not None else ()):
-                for item in host:
+            if spine is None:
+                continue
+            for host in _hosts(spine, _origin(sequence)):
+                for item in host.elem:
                     if is_disconnected(item):
                         mark = str(len(self.items))
                         item.set(MARK, mark)
-                        self.items[mark] = _Item(item, spine, _place(item, host))
+                        self.items[mark] = _Item(item, spine, _origin(sequence), host.place(item))
 
     def put_back(self) -> List[str]:
         """Hang every item an edit moved or dropped where it was. Returns their names."""
@@ -131,19 +157,22 @@ class Held:
                     where[child.get(MARK)].append((child, parent))
         kept = []
         for mark, held in self.items.items():
-            hosts = [h for h in held.spine if h.tag != 'transition']
-            here = [(item, host) for item, host in where[mark] if any(host is h for h in hosts)]
+            hosts = _hosts(held.spine, held.origin)
+            here = [(item, host) for item, parent in where[mark] for host in hosts if parent is host.elem]
             if where[mark] and not here:
                 continue  # it went into a compound clip with the clip it hangs from
-            if len(here) == 1 and _place(*here[0]) == held.at:
+            if len(here) == 1 and here[0][1].place(here[0][0]) == held.at:
                 continue
             item = here[0][0] if here else held.item
             for copy, host in here:
-                host.remove(copy)
+                host.elem.remove(copy)
             host = _host_at(held.at, hosts)
             if host is None:
-                host = ET.SubElement(held.spine, 'gap', name='Gap', offset='0s', start='3600s',
-                                     duration=_time(held.at + parse_seconds(item.get('duration', '1s'))))
+                # Nothing is left on the storyline: a gap long enough to hold it takes over.
+                long = max(held.at - held.origin, Fraction(0)) + parse_seconds(item.get('duration', '1s'))
+                ET.SubElement(held.spine, 'gap', name='Gap', offset=_time(held.origin), start='3600s',
+                              duration=_time(long))
+                host = _hosts(held.spine, held.origin)[0]
             _hang(item, host, held.at, self.insert)
             kept.append(_name(item))
         return kept

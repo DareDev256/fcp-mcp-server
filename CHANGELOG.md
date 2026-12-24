@@ -9,7 +9,8 @@ mid-cut, know that B-roll they used to repeat now appears once.
 - **Splitting a clip, or cutting silence, filler words or retakes out of it, no longer repeats what is connected to
   it.** Every piece kept its own copy, so B-roll over a clip cut in three played three times. Each connected clip now
   goes with the frame it hangs from; if that frame was cut out, it moves to the join. A synchronized clip keeps its
-  synced sound in every piece.
+  synced sound in every piece. A title or caption connected to a synchronized clip is still repeated: the file does not
+  tell it apart from what was synchronized.
 
 ### Added
 - **Clips disconnected from the storyline (Final Cut Pro 13) stay where they are.** Trim, delete, reorder, split,

@@ -351,3 +351,43 @@ def test_one_held_over_a_synchronized_clip_is_not_its_synced_sound(tmp_path):
 def test_resolve_gets_no_placeholder_gap(exported):
     out, _ = run("deliver", "export_resolve_xml", exported, confirm_unreviewed=True)
     assert [item.get("name") for item in spine_of(out)] == ["A", "B"]
+
+
+@pytest.mark.parametrize("origin,at,length", [(0, -150, 60), (0, -10, 40), (HOUR, HOUR + 30, 20)])
+def test_the_gap_that_takes_over_an_emptied_storyline_has_a_length(tmp_path, origin, at, length):
+    path = tmp_path / "emptied.fcpxml"
+    text = document(host("A", origin, 0, 90, hung("held", HOUR + at - origin, length)), 90)
+    path.write_text(text.replace('tcStart="0s"', f'tcStart="{t(origin)}"'))
+    out, _ = run("edit", "delete_clips", path, clip_ids=["A"])
+    assert places(out) == {"held": [at]}
+    gap, = spine_of(out)
+    assert frames(gap.get("offset")) == origin and 0 < frames(gap.get("duration")) <= length + 30
+
+
+def test_over_an_audition_it_hangs_from_the_pick(tmp_path):
+    path = tmp_path / "audition.fcpxml"
+    picks = "".join(f'<asset-clip ref="s" name="{n}" start="1s" duration="{t(90)}"/>' for n in ("pick", "other"))
+    path.write_text(document(
+        host("A", 0, 0, 90) + f'<audition offset="{t(90)}">{picks}</audition>' + PLACEHOLDERS, 250))
+    out, _ = run("edit", "trim_clip", path, clip_id="A", trim_end="-1s")
+    audition = spine_of(out)[1]
+    assert [child.get("name") for child in audition] == ["pick", "other"]
+    late = audition[0][0]
+    assert late.get("name") == "late"
+    assert frames(audition.get("offset")) - 30 + frames(late.get("offset")) == 220
+
+
+def test_storyline_clips_that_write_no_offset(tmp_path):
+    import re
+    path = tmp_path / "no_offset.fcpxml"
+    path.write_text(re.sub(r'(<asset-clip ref="a" name="\w+") offset="[^"]*"', r"\1", document(
+        host("A", 0, 0, 90) + host("B", 90, 150, 90, hung("held", HOUR + 160)) + PLACEHOLDERS, 250)))
+    timeline = FCPXMLParser().parse_file(str(path)).timelines[0]
+    assert {c.name: c.timeline_start.frames for c in timeline.connected_clips} == {
+        "early": -5, "held": 100, "late": 220}
+
+
+def test_splitting_a_clip_of_no_length_does_not_crash(tmp_path):
+    path = tmp_path / "empty.fcpxml"
+    path.write_text(document(host("A", 0, 0, 0, hung("tied", HOUR, held=False)) + host("B", 0, 0, 90), 90))
+    assert FCPXMLModifier(str(path)).split_clip("A", ["0s"]) == []
