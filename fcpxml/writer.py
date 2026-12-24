@@ -149,7 +149,9 @@ def list_effects() -> List[Dict[str, str]]:
 # new clip types only need adding in one place.
 CLIP_TAGS = ('clip', 'asset-clip', 'video', 'ref-clip')
 CLIP_AND_AUDIO_TAGS = ('clip', 'asset-clip', 'video', 'audio', 'ref-clip')
-SPINE_ELEMENT_TAGS = ('clip', 'asset-clip', 'video', 'audio', 'gap', 'transition', 'ref-clip')
+# Everything Apple's DTD allows on a storyline. Until 0.51 the second row was missing, and the ripple left those behind.
+SPINE_ELEMENT_TAGS = ('clip', 'asset-clip', 'video', 'audio', 'gap', 'transition', 'ref-clip',
+                      'title', 'mc-clip', 'sync-clip', 'audition', 'live-drawing')
 # FCPXML 1.14 spine items that can directly host an anchored asset-clip.
 _AUDIO_ANCHOR_HOST_TAGS = ('audio', 'video', 'clip', 'title', 'mc-clip', 'ref-clip',
                            'sync-clip', 'asset-clip', 'gap', 'live-drawing')
@@ -1193,8 +1195,56 @@ class FCPXMLModifier:
         self.media_clocks: list = []
         # Clips Final Cut 13 holds in place in time: save() puts back any an edit moved.
         self.held = disconnected.Held(self.root, _dtd_insert)
+        self._opening = self._spine_opening()
+        self._leads = self._transition_leads()
         self._build_resource_index()
         self._build_clip_index()
+
+    def _spine_opening(self) -> TimeValue:
+        """Where the storyline starts: 0s, or 3600s in a project that starts at 01:00:00:00."""
+        try:
+            spine = self._get_spine()
+        except ValueError:
+            return TimeValue.zero()
+        first = next((item for item in spine if item.tag != 'transition'), None)
+        sequence = self._sequence_of(spine)
+        opening = first.get('offset') if first is not None else None
+        if opening is None and sequence is not None:
+            opening = sequence.get('tcStart')
+        return self._parse_time(opening or '0s')
+
+    def _transition_leads(self) -> Dict[ET.Element, TimeValue]:
+        """How far ahead of its cut each transition starts, read before any edit moves its neighbours."""
+        leads = {}
+        for spine in self.root.iter('spine'):
+            for item, cut, _, _ in self._transition_cuts(spine):
+                if item.get('offset'):
+                    lead = cut - self._parse_time(item.get('offset'))
+                    if TimeValue.zero() <= lead <= self._parse_time(item.get('duration', '0s')):
+                        leads[item] = lead
+        return leads
+
+    def _transition_cuts(self, spine: ET.Element) -> list:
+        """[(transition, its cut, the clip before it or None, the clip after it or None)], in order."""
+        found, before, waiting = [], None, []
+        for item in [*spine, None]:
+            if item is not None and item.tag == 'transition':
+                waiting.append(item)
+                continue
+            if item is not None and item.get('offset'):
+                cut = self._parse_time(item.get('offset'))
+            elif before is not None and before.get('offset'):
+                cut = self._parse_time(before.get('offset')) + self._story_length(before)
+            else:
+                cut = None
+            if cut is not None:
+                found.extend((transition, cut, before, item) for transition in waiting)
+            before, waiting = item, []
+        return found
+
+    def _story_length(self, item: ET.Element) -> TimeValue:
+        """The storyline time *item* takes; an audition's is its pick's."""
+        return self._parse_time(_active_story_item(item).get('duration', '0s'))
 
     def _detect_fps(self) -> float:
         """Extract frame rate from format resource."""
@@ -1315,9 +1365,10 @@ class FCPXMLModifier:
         """
         spine = self._get_spine()
         for child in spine.findall('*'):
-            if child.tag not in CLIP_TAGS:
+            if child.tag not in SPINE_ELEMENT_TAGS or child.tag in ('gap', 'transition'):
                 continue
             offset = self._parse_time(child.get('offset', '0s')).to_seconds()
+            child = _active_story_item(child)  # an audition itself holds no markers
             dur = self._parse_time(child.get('duration', '0s')).to_seconds()
             if offset <= target_seconds < offset + dur:
                 start = self._parse_time(child.get('start', '0s')).to_seconds()
@@ -1378,6 +1429,8 @@ class FCPXMLModifier:
                 continue
             for child in parent:
                 lane_attr = child.get('lane')
+                if parent.tag == 'sync-clip' and not disconnected.is_connected(child, parent):
+                    continue  # its own synced sound and picture
                 if lane_attr is not None and child.tag in CONNECTED_CLIP_TAGS:
                     found.append((int(lane_attr), child, parent))
                 elif child.tag in CONNECTED_STORYLINE_TAGS:
@@ -1395,6 +1448,8 @@ class FCPXMLModifier:
             if parent.tag not in SPINE_ELEMENT_TAGS:
                 continue
             for child in parent:
+                if parent.tag == 'sync-clip' and not disconnected.is_connected(child, parent):
+                    continue
                 if child.tag in CONNECTED_STORYLINE_TAGS:
                     found.append((int(child.get('lane', '1')), child, parent))
         return found
@@ -1484,14 +1539,6 @@ class FCPXMLModifier:
         )
         return min(starts) if starts else Fraction(0)
 
-    def _reported_origin(self) -> Fraction:
-        """Zero for the times a snap reply prints: where the first item sits,
-        also when that is a title or a multicam clip, which
-        :meth:`timeline_origin` passes over."""
-        first = next(iter(self._get_spine()), None)
-        origin = self.timeline_origin()
-        return origin if first is None else min(origin, parse_seconds(first.get('offset')))
-
     def timeline_marker_seconds(self) -> list[Fraction]:
         """Every marker position in timeline-relative seconds, sorted.
 
@@ -1518,10 +1565,11 @@ class FCPXMLModifier:
                     positions.append(parse_seconds(child.get('start', '0s')) - origin)
 
         for element in self._get_spine().findall('*'):
+            shown = _active_story_item(element)
             collect(
-                element,
+                shown,
                 parse_seconds(element.get('offset', '0s')),
-                parse_seconds(element.get('start', '0s')),
+                parse_seconds(shown.get('start', '0s')),
             )
         for _, element, host in self.iter_connected_clips():
             collect(
@@ -1581,7 +1629,7 @@ class FCPXMLModifier:
             Every clip in ``considered`` appears in exactly one bucket.
         """
         frame_duration = self._sequence_frame_duration()
-        origin, opens = self.timeline_origin(), self._reported_origin()
+        origin = self.timeline_origin()
         markers = sorted(Fraction(str(m)) if not isinstance(m, Fraction) else m
                          for m in marker_seconds)
         tolerance = max_shift_frames * frame_duration
@@ -1644,7 +1692,7 @@ class FCPXMLModifier:
                     first = next((c for c in element if c.tag != 'transition'), None)
                     name = f"storyline from {first.get('name', first.tag) if first is not None else 'nothing'}"
                 cut = entry['offset'] - origin
-                where = {'name': name, 'lane': lane, 'at_seconds': float(entry['offset'] - opens)}
+                where = {'name': name, 'lane': lane, 'at_seconds': float(entry['offset'] - origin)}
 
                 best = _nearest_marker(markers, cut, tolerance, prefer)
                 if best is None:
@@ -1705,7 +1753,7 @@ class FCPXMLModifier:
                 entry['offset'] = new_offset
                 report['moved'].append({
                     **where,
-                    'to_seconds': float(new_offset - opens),
+                    'to_seconds': float(new_offset - origin),
                     'shift_frames': shift_frames,
                 })
 
@@ -1736,7 +1784,7 @@ class FCPXMLModifier:
         and ``lane`` is 0.
         """
         frame = self._sequence_frame_duration()
-        origin, opens = self.timeline_origin(), self._reported_origin()
+        origin = self.timeline_origin()
         markers = sorted(m if isinstance(m, Fraction) else Fraction(str(m))
                          for m in marker_seconds)
         report: Dict[str, Any] = {
@@ -1753,7 +1801,7 @@ class FCPXMLModifier:
             report['considered'] += 1
             cut = parse_seconds(incoming.get('offset', '0s')) - origin
             where = {'name': incoming.get('name', incoming.tag), 'lane': 0,
-                     'at_seconds': float(cut + origin - opens)}
+                     'at_seconds': float(cut)}
 
             best = _nearest_marker(markers, cut, max_shift_frames * frame, prefer)
             if best is None:
@@ -1779,7 +1827,7 @@ class FCPXMLModifier:
                 continue
             self._roll_cut(outgoing, incoming, shift, frame)
             report['moved'].append({
-                **where, 'to_seconds': float(cut + shift + origin - opens), 'shift_frames': shift_frames,
+                **where, 'to_seconds': float(cut + shift), 'shift_frames': shift_frames,
             })
         return report
 
@@ -2067,17 +2115,12 @@ class FCPXMLModifier:
             direction: ``'prev'`` to search backward, ``'next'`` to search forward.
 
         Returns:
-            The first clip-type element found, or ``None``.
+            The first clip-type element found, or ``None``. A title, multicam or synchronized clip in between
+            ends the search: a clip beyond it does not touch this place.
         """
-        if direction == 'prev':
-            for j in range(index - 1, -1, -1):
-                if spine_list[j].tag in CLIP_TAGS:
-                    return spine_list[j]
-        else:
-            for j in range(index + 1, len(spine_list)):
-                if spine_list[j].tag in CLIP_TAGS:
-                    return spine_list[j]
-        return None
+        beside = reversed(spine_list[:index]) if direction == 'prev' else spine_list[index + 1:]
+        found = next((item for item in beside if item.tag not in ('gap', 'transition')), None)
+        return found if found is not None and found.tag in CLIP_TAGS else None
 
     def _resolve_asset(
         self, asset_id: Optional[str], asset_name: Optional[str]
@@ -2285,15 +2328,15 @@ class FCPXMLModifier:
             ``(TimeValue, int)`` — the offset and child-index for spine insertion.
         """
         if position == 'start':
-            return TimeValue.zero(), 0
+            return self._opening, 0
 
         if position == 'end':
-            if spine_children:
-                last = spine_children[-1]
+            last = next((item for item in reversed(spine_children) if item.tag != 'transition'), None)
+            if last is not None:
                 last_offset = self._parse_time(last.get('offset', '0s'))
-                last_dur = self._parse_time(last.get('duration', '0s'))
+                last_dur = self._parse_time(_active_story_item(last).get('duration', '0s'))
                 return last_offset + last_dur, len(spine_children)
-            return TimeValue.zero(), len(spine_children)
+            return self._opening, len(spine_children)
 
         if position.startswith('after:') or position.startswith('before:'):
             is_after = position.startswith('after:')
@@ -2643,9 +2686,10 @@ class FCPXMLModifier:
         absolute = origin + requested
 
         for element in self._get_spine().findall('*'):
-            if element.tag not in SPINE_ELEMENT_TAGS:
+            if element.tag not in SPINE_ELEMENT_TAGS or element.tag == 'transition':
                 continue
             offset = parse_seconds(element.get('offset', '0s'))
+            element = _active_story_item(element)  # an audition itself holds no markers
             duration = parse_seconds(element.get('duration', '0s'))
             if not (offset <= absolute < offset + duration):
                 continue
@@ -2697,7 +2741,10 @@ class FCPXMLModifier:
 
         # Auto-detect at cuts — add a marker at the start of every spine clip.
         if auto_at_cuts:
-            for i, clip in self._iter_spine_clips():
+            for i, item in enumerate(self._get_spine()):
+                if item.tag not in SPINE_ELEMENT_TAGS or item.tag in ('gap', 'transition'):
+                    continue
+                clip = _active_story_item(item)
                 clip_start = clip.get('start', '0s')
                 marker = build_marker_element(
                     parent=clip,
@@ -2871,6 +2918,7 @@ class FCPXMLModifier:
                 current_offset = self._parse_time(child.get('offset', '0s'))
                 new_offset = current_offset + delta
                 child.set('offset', new_offset.to_fcpxml())
+        self._place_transitions(spine)
         if tight:
             sequence.set('duration', self._spine_span(spine).to_fcpxml())
 
@@ -2888,7 +2936,7 @@ class FCPXMLModifier:
         otherwise count from 0s and stretch a timecoded spine by an hour."""
         starts, ends = [], []
         for child in spine:
-            duration = child.get('duration')
+            duration = _active_story_item(child).get('duration')
             if duration is None or child.tag == 'transition':
                 continue
             start = self._parse_time(child.get('offset', '0s'))
@@ -2965,15 +3013,46 @@ class FCPXMLModifier:
             self._recalculate_offsets(spine)
 
     def _recalculate_offsets(self, spine: ET.Element) -> None:
-        """Recalculate all clip offsets sequentially."""
-        current_offset = TimeValue.zero()
+        """Set every offset so each item starts where the one before it ends.
 
+        The storyline keeps the start it was loaded with. A transition takes no time of its own.
+        """
+        current_offset = self._opening if spine is self._get_spine() else TimeValue.zero()
         for child in spine:
-            if child.tag in SPINE_ELEMENT_TAGS:
+            if child.tag in SPINE_ELEMENT_TAGS and child.tag != 'transition':
                 child.set('offset', current_offset.to_fcpxml())
-                duration_str = child.get('duration', '0s')
-                duration = self._parse_time(duration_str)
-                current_offset = current_offset + duration
+                current_offset = current_offset + self._story_length(child)
+        self._place_transitions(spine)
+
+    def _place_transitions(self, spine: ET.Element) -> None:
+        """Put every transition back on its cut: as far ahead of it as the file had it, else centred.
+
+        One left first or last on the storyline is a fade in or a fade out, which sits wholly inside its clip.
+        Two left side by side, because the clip between them went, share one cut: the first stays. Final Cut
+        plays both in turn otherwise, and every later clip slips by the second one's length.
+        """
+        children = list(spine)
+        for before, item in zip(children, children[1:]):
+            if before.tag == item.tag == 'transition':
+                spine.remove(item)
+        for item, cut, before, after in self._transition_cuts(spine):
+            duration = self._parse_time(item.get('duration', '0s'))
+            beside = [self._story_length(clip) for clip in (before, after) if clip is not None]
+            if len(beside) == 1 and duration > beside[0]:  # a fade no longer than its clip
+                duration = beside[0]
+                item.set('duration', duration.to_fcpxml())
+            if before is None:
+                lead = TimeValue.zero()
+            elif after is None:
+                lead = duration
+            elif item in self._leads:
+                lead = self._leads[item]
+            else:
+                frame = self._sequence_frame_duration()
+                lead = _exact(Fraction(duration.numerator, duration.denominator) / 2 // frame * frame)
+            if before is not None:  # never ahead of the clip it leaves
+                lead = min(lead, self._story_length(before))
+            item.set('offset', (cut - lead).to_fcpxml())
 
     def _timeline_duration(self, count_implicit: bool = False) -> 'TimeValue':
         """Return the total timeline duration as a TimeValue.
@@ -3489,9 +3568,10 @@ class FCPXMLModifier:
             clip_index = list(spine).index(target)
 
             if ripple:
+                span_before = self._spine_span(spine)
                 spine.remove(target)
                 self._ripple_from_index(
-                    spine, clip_index, TimeValue.zero() - clip_duration
+                    spine, clip_index, TimeValue.zero() - clip_duration, span_before=span_before
                 )
             else:
                 # Replace with gap
