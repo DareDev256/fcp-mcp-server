@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.49.0] - 2026-12-23
 
 Minor release: `snap_to_beats` changes its output on the primary storyline. If you are mid-cut and like where your
 snapped cuts landed, finish first. No other operation changes what it writes.
