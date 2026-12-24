@@ -1215,17 +1215,36 @@ class FCPXMLModifier:
 
     def _transition_leads(self) -> Dict[ET.Element, TimeValue]:
         """How far ahead of its cut each transition starts, read before any edit moves its neighbours."""
-        try:
-            items = list(self._get_spine())
-        except ValueError:
-            return {}
         leads = {}
-        for item, following in zip(items, items[1:]):
-            if item.tag == 'transition' and item.get('offset') and following.get('offset'):
-                lead = self._parse_time(following.get('offset')) - self._parse_time(item.get('offset'))
-                if TimeValue.zero() <= lead <= self._parse_time(item.get('duration', '0s')):
-                    leads[item] = lead
+        for spine in self.root.iter('spine'):
+            for item, cut, _, _ in self._transition_cuts(spine):
+                if item.get('offset'):
+                    lead = cut - self._parse_time(item.get('offset'))
+                    if TimeValue.zero() <= lead <= self._parse_time(item.get('duration', '0s')):
+                        leads[item] = lead
         return leads
+
+    def _transition_cuts(self, spine: ET.Element) -> list:
+        """[(transition, its cut, the clip before it or None, the clip after it or None)], in order."""
+        found, before, waiting = [], None, []
+        for item in [*spine, None]:
+            if item is not None and item.tag == 'transition':
+                waiting.append(item)
+                continue
+            if item is not None and item.get('offset'):
+                cut = self._parse_time(item.get('offset'))
+            elif before is not None and before.get('offset'):
+                cut = self._parse_time(before.get('offset')) + self._story_length(before)
+            else:
+                cut = None
+            if cut is not None:
+                found.extend((transition, cut, before, item) for transition in waiting)
+            before, waiting = item, []
+        return found
+
+    def _story_length(self, item: ET.Element) -> TimeValue:
+        """The storyline time *item* takes; an audition's is its pick's."""
+        return self._parse_time(_active_story_item(item).get('duration', '0s'))
 
     def _detect_fps(self) -> float:
         """Extract frame rate from format resource."""
@@ -3002,7 +3021,7 @@ class FCPXMLModifier:
         for child in spine:
             if child.tag in SPINE_ELEMENT_TAGS and child.tag != 'transition':
                 child.set('offset', current_offset.to_fcpxml())
-                current_offset = current_offset + self._parse_time(_active_story_item(child).get('duration', '0s'))
+                current_offset = current_offset + self._story_length(child)
         self._place_transitions(spine)
 
     def _place_transitions(self, spine: ET.Element) -> None:
@@ -3016,20 +3035,12 @@ class FCPXMLModifier:
         for before, item in zip(children, children[1:]):
             if before.tag == item.tag == 'transition':
                 spine.remove(item)
-        items = list(spine)
-        for i, item in enumerate(items):
-            if item.tag != 'transition':
-                continue
+        for item, cut, before, after in self._transition_cuts(spine):
             duration = self._parse_time(item.get('duration', '0s'))
-            before = next((x for x in reversed(items[:i]) if x.tag != 'transition'), None)
-            after = next((x for x in items[i + 1:] if x.tag != 'transition'), None)
-            if after is not None and after.get('offset'):
-                cut = self._parse_time(after.get('offset'))
-            elif before is not None and before.get('offset'):
-                cut = self._parse_time(before.get('offset')) + self._parse_time(
-                    _active_story_item(before).get('duration', '0s'))
-            else:
-                continue
+            beside = [self._story_length(clip) for clip in (before, after) if clip is not None]
+            if len(beside) == 1 and duration > beside[0]:  # a fade no longer than its clip
+                duration = beside[0]
+                item.set('duration', duration.to_fcpxml())
             if before is None:
                 lead = TimeValue.zero()
             elif after is None:
@@ -3039,6 +3050,8 @@ class FCPXMLModifier:
             else:
                 frame = self._sequence_frame_duration()
                 lead = _exact(Fraction(duration.numerator, duration.denominator) / 2 // frame * frame)
+            if before is not None:  # never ahead of the clip it leaves
+                lead = min(lead, self._story_length(before))
             item.set('offset', (cut - lead).to_fcpxml())
 
     def _timeline_duration(self, count_implicit: bool = False) -> 'TimeValue':

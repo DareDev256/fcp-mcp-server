@@ -275,3 +275,38 @@ def test_two_transitions_left_on_one_cut_become_one(tmp_path, change):
     change(modifier)
     left = modifier._get_spine().findall("transition")
     assert [(frames(x.get("offset")), frames(x.get("duration"))) for x in left] == [(55, 10)]
+
+
+@pytest.mark.parametrize("second", [55, 58])
+def test_two_transitions_an_earlier_version_left_on_one_cut(tmp_path, second):
+    """The one kept stays where it was, not at the other one's start."""
+    spine = clip("A", 0) + clip("B", 60) + dissolve(115) + dissolve(second + 60) + clip("C", 120)
+    path = write(tmp_path / "in.fcpxml", spine, 180)
+    modifier = FCPXMLModifier(str(path))
+    modifier.trim_clip("A", trim_end="-1s")
+    assert [frames(x.get("offset")) for x in modifier._get_spine().findall("transition")] == [85]
+
+
+def test_a_fade_that_ends_up_inside_keeps_to_its_clip(tmp_path):
+    fade_in = dissolve(0) + clip("A", 0) + clip("B", 60)
+    assert placed(tmp_path, fade_in, 120, lambda m: m.reorder_clips(["B"], "start"))[0] == 60
+    fade_out = clip("A", 0) + clip("B", 60) + dissolve(110)
+    assert placed(tmp_path, fade_out, 120, lambda m: m.reorder_clips(["A"], "end"))[0] == 50
+
+
+def test_a_transition_longer_than_what_is_left_of_its_clip(tmp_path):
+    cut = clip("A", 0) + dissolve(55) + clip("B", 60)
+    assert placed(tmp_path, cut, 120, lambda m: m.trim_clip("A", trim_end="-57/30s"))[0] == 0
+    path = write(tmp_path / "fade.fcpxml", clip("A", 0) + dissolve(40, 20), 60)
+    modifier = FCPXMLModifier(str(path))
+    modifier.trim_clip("A", trim_end="-55/30s")
+    transition = modifier._get_spine().find("transition")
+    assert (frames(transition.get("offset")), frames(transition.get("duration"))) == (0, 5)
+
+
+def test_a_connected_storyline_keeps_its_transitions(tmp_path):
+    inner = (f'<spine lane="1" offset="{t(HOUR)}">' + ITEMS["clip"](0) + dissolve(57) + ITEMS["clip"](60) + "</spine>")
+    modifier = FCPXMLModifier(str(write(tmp_path / "in.fcpxml", clip("A", 0, 0, inner) + clip("B", 60), 120)))
+    connected = modifier.root.find(".//spine[@lane]")
+    modifier._recalculate_offsets(connected)
+    assert frames(connected.find("transition").get("offset")) == 57
