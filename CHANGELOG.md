@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.51.0] - 2026-12-24
 
 Minor release: edits on a storyline that holds a title, multicam, synchronized or audition clip now write different,
 correct positions. If you cut one of those with an earlier version, check the clips after your edits for overlaps. A
