@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Flattening one use of a compound clip no longer breaks the others.** `flatten_compound_clip` removed the compound's
+  media even when another clip still pointed to it. For anyone who uses a compound clip more than once.
+
 ## [0.51.0] - 2026-12-24
 
 Minor release: edits on a storyline that holds a title, multicam, synchronized or audition clip now write different,

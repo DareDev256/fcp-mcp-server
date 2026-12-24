@@ -4330,6 +4330,16 @@ class FCPXMLModifier:
         if inner_spine is None:
             raise ValueError("No spine found in compound clip media")
 
+        # A compound can be used more than once; its media stays for the others.
+        shared = any(
+            e is not ref_clip and e.get('ref') == media_ref for e in self.root.iter()
+        )
+        if shared and inner_spine.find('.//text-style-def') is not None:
+            raise ValueError(
+                "This compound clip is used more than once and has titles; "
+                "flattening would repeat their text style IDs. Nothing was written."
+            )
+
         # Get insert position
         spine_children = list(spine)
         insert_idx = spine_children.index(ref_clip)
@@ -4357,7 +4367,7 @@ class FCPXMLModifier:
             self.clips[clip_name] = new_clip
 
         # Clean up media resource
-        if resources is not None:
+        if resources is not None and not shared:
             resources.remove(media_elem)
 
         return extracted
