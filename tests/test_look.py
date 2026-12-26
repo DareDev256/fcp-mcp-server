@@ -296,7 +296,7 @@ MULTICAM_MEDIA = '''
         </multicam></media>'''
 MULTICAM = '''
             <asset-clip ref="a1" offset="0s" name="A" start="0s" duration="48/24s" format="r1"/>
-            <mc-clip ref="m2" offset="48/24s" name="Multi" start="48/24s" duration="48/24s">
+            <mc-clip ref="m2" offset="48/24s" name="Multi" start="0s" duration="48/24s">
                 <mc-source angleID="c1" srcEnable="all"/>
             </mc-clip>
 '''
@@ -318,6 +318,16 @@ def test_a_frame_that_is_not_exact_is_marked_so_in_the_graph(tmp_path, media, na
     # such a join cannot be compared, so it always counts as changed
     assert proofs.join_key(cut, graph) is None
     assert cut.number in [c.number for c in proofs.changed_cuts(graph, graph)]
+
+
+def test_a_multicam_angle_that_fills_the_clip_is_exact(tmp_path, media):
+    """The angle begins one second into the multicam, so the clip's in-point of
+    2 s is 1 s into the file (0.52 read 2 s and called it not exact)."""
+    _tl, graph = _graph(_project(tmp_path, media, "exact", MULTICAM.replace('start="0s" duration="48/24s">\n                <mc-s',
+                                                                           'start="48/24s" duration="48/24s">\n                <mc-s'),
+                                 "96/24s", MULTICAM_MEDIA))
+    seg = next(s for s in graph.segments if s.label == "Multi")
+    assert seg.approximate == "" and seg.file_time(Fraction(0)) == 1
 
 
 @needs_ffmpeg

@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from .disconnected import is_disconnected, lift_placeholders
 from .models import (
     MARKER_XML_TAGS,
+    AngleUse,
     Clip,
     ConnectedClip,
     ConnectedStoryline,
@@ -145,6 +146,46 @@ def played_by(elem: ET.Element) -> tuple:
         return elem, None
     halves = {part.tag for part in parts}
     return parts[0], halves.pop() if len(halves) == 1 else 'all'
+
+
+def angle_origins(elem: ET.Element, multicam: ET.Element, resources: dict) -> list:
+    """[(which half, asset id, origin)] for each angle an ``<mc-clip>`` plays.
+
+    ``start`` on an mc-clip is multicam time, not the file's: an angle that
+    began rolling two seconds late sits after a two-second gap, and a camera
+    with timecode has its own clock on top. ``origin`` carries both, so the
+    file position is ``start - origin``. With no ``<mc-source>`` Final Cut
+    plays the first angle. An angle that is a gap there, or changes clip
+    inside the mc-clip, is left out: one origin cannot say it.
+    """
+    chosen: dict = {}
+    for source in elem.findall('mc-source'):
+        name, part = source.get('angleID', ''), source.get('srcEnable', 'all')
+        # One angle can be named twice, once for each half.
+        chosen[name] = 'all' if {chosen.get(name), part} == {'audio', 'video'} else part
+    angles = multicam.findall('mc-angle')
+    if not chosen and angles:
+        chosen = {angles[0].get('angleID', ''): 'all'}
+    out = []
+    try:
+        low = parse_seconds(elem.get('start'))
+        high = low + parse_seconds(elem.get('duration'))
+        for angle in angles:
+            part = chosen.get(angle.get('angleID', ''), 'none')
+            if part == 'none':
+                continue
+            for clip in angle.findall('asset-clip'):
+                at = parse_seconds(clip.get('offset'))
+                asset = resources.get(clip.get('ref', ''))
+                if (asset is None or clip.find('timeMap') is not None
+                        or not at <= low < high <= at + parse_seconds(clip.get('duration'))):
+                    continue
+                origin = parse_seconds(asset.get('start'))
+                out.append((part, clip.get('ref', ''), at - parse_seconds(clip.get('start')) + origin))
+                break
+    except ValueError:
+        return []
+    return out
 
 
 class FCPXMLParser:
@@ -316,7 +357,7 @@ class FCPXMLParser:
                     first = angle.find('asset-clip')
                     angles.append((angle.get('angleID', ''), first.get('ref', '') if first is not None else ''))
                 self.media[media_id] = {'id': media_id, 'name': media.get('name', ''),
-                                        'kind': 'multicam', 'angles': angles}
+                                        'kind': 'multicam', 'angles': angles, 'element': multicam}
                 continue
             sequence = media.find('sequence')
             if sequence is not None:
@@ -427,6 +468,22 @@ class FCPXMLParser:
             src_enable=plays,
             silent_file=bool(asset.get('silent')),
         )
+
+    def _angles_of(self, elem: ET.Element) -> tuple:
+        """The angles an ``<mc-clip>`` plays, each on its own file's clock."""
+        multicam = self.media.get(elem.get('ref', ''), {}).get('element') if elem.tag == 'mc-clip' else None
+        if multicam is None:
+            return ()
+        uses = []
+        for part, asset_ref, origin in angle_origins(elem, multicam, self.resources):
+            asset = self.resources[asset_ref]
+            uses.append(AngleUse(
+                path=asset.get('src', ''), origin=origin,
+                duration=parse_seconds(asset.get('duration')) or None,
+                picture=part in ('all', 'video') and bool(asset.get('hasVideo', True)) and not asset.get('soundOnly'),
+                sound=part in ('all', 'audio') and bool(asset.get('declaresAudio')),
+            ))
+        return tuple(uses)
 
     @staticmethod
     def _volume_of(elem: ET.Element) -> Optional[float]:
@@ -550,7 +607,9 @@ class FCPXMLParser:
         name = self._name_for(elem, 'Untitled Clip')
         duration = self._tc(elem, 'duration')
         source_start = self._source_tc(elem)
-        media_path = self._media_path_for(elem)
+        angles = self._angles_of(elem)
+        # The file the angle plays here; an angle can hold several.
+        media_path = next((a.path for a in angles if a.picture), None) or self._media_path_for(elem)
 
         conform, transform, effects = self._picture_of(elem)
         clip = Clip(
@@ -562,6 +621,7 @@ class FCPXMLParser:
             audio_role=self._audio_role_of(elem),
             video_role=elem.get('videoRole', ''),
             media=self._media_ref_for(elem),
+            angles=angles,
             conform=conform,
             transform=transform,
             effects=effects,
@@ -866,7 +926,9 @@ class FCPXMLParser:
                 frames=int(parent_clock_offset * rational_fps(self.frame_rate)),
                 frame_rate=self.frame_rate)
         ref = elem.get('ref', '')
-        media_path = self._media_path_for(elem)
+        angles = self._angles_of(elem)
+        # The file the angle plays here; an angle can hold several.
+        media_path = next((a.path for a in angles if a.picture), None) or self._media_path_for(elem)
         role = self._audio_role_of(elem) or elem.get('videoRole', '')
         text = ''
         if elem.tag == 'caption':
@@ -885,7 +947,7 @@ class FCPXMLParser:
             media_path=media_path, clip_type=elem.tag, role=role,
             ref_id=ref, parent_clip_name=parent_name,
             timeline_start=timeline_start, text=text,
-            media=self._media_ref_for(elem), conform=conform,
+            media=self._media_ref_for(elem), angles=angles, conform=conform,
             transform=transform, effects=effects, volume_db=self._volume_of(elem),
             enabled=elem.get('enabled', '1') != '0',
             retimed=elem.find('timeMap') is not None,

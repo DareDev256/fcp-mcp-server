@@ -4254,6 +4254,7 @@ from tools.media import (  # noqa: E402
     handle_transcribe_media,
     handle_transcript_pack,
 )
+from tools.multicam import handle_multicam_interview  # noqa: E402
 from tools.nle import (  # noqa: E402
     handle_add_audio,
     handle_apply_template,
@@ -4529,6 +4530,7 @@ TOOL_HANDLERS = {
     # Generation
     "auto_rough_cut": handle_auto_rough_cut,
     "import_edl_json": handle_import_edl_json,
+    "multicam_interview": handle_multicam_interview,
     "generate_montage": handle_generate_montage,
     "generate_ab_roll": handle_generate_ab_roll,
     # Beat Sync
@@ -4646,12 +4648,12 @@ TOOL_GROUPS: dict[str, dict] = {
     "generate": {
         "description": (
             "Build new timeline structure from source clips: rough cuts, "
-            "montages, A/B roll, templates and compound clips."
+            "montages, A/B roll, templates, compound clips, multicam interviews."
         ),
         "actions": [
             "auto_rough_cut", "generate_ab_roll", "generate_montage",
             "apply_template", "create_compound_clip", "flatten_compound_clip",
-            "import_edl_json",
+            "import_edl_json", "multicam_interview",
         ],
     },
     "transcript": {
@@ -5119,7 +5121,7 @@ TASK_ACTIONS = frozenset({
     "detect_scenes", "scenes_split", "detect_media_silence", "remove_media_silence",
     "detect_beats", "preview_render", "preview_check", "export_role_stems",
     "gen_fill_gap", "gen_broll", "gen_extend_clip", "look", "find_footage",
-    "learn_from_edit",
+    "learn_from_edit", "multicam_interview",
 })
 
 

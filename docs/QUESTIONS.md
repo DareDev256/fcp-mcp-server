@@ -39,7 +39,11 @@ cut and the dissolve in the same place.
 
 ## Does it work on my multicam project?
 
-Multicam clips in the XML are read, including connected multicam clips on a gap
+To build one: give `multicam_interview` the camera files and each person's mic, and it
+lines them up by sound, cuts to whoever is talking and writes a real multicam
+([how, and what was checked in Final Cut Pro](multicam.md)).
+
+For a multicam you already have: multicam clips in the XML are read, including connected multicam clips on a gap
 storyline, and the media tools open the angle files. That is reading and media
 analysis; it is not a promise that every edit works inside a multicam angle. If
 yours reads wrong, [open an issue](https://github.com/DareDev256/fcp-mcp-server/issues)

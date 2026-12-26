@@ -235,8 +235,9 @@ def file_in_point(clip) -> Fraction:
     Whisper or PySceneDetect measured is in file time, from 0. Comparing the
     two directly found no silence, no scene cut and no transcript word in
     any timecoded clip, and reported that as "nothing found" (0.29.0). A
-    still has one picture, at 0. A clip with no ``media`` (hand-built, or an
-    mc-clip / ref-clip whose clock is the <media>'s) keeps the old reading.
+    still has one picture, at 0. An mc-clip's clock is its multicam's: the
+    angle it shows says where that is in the angle's file (0.53). A clip with
+    neither (hand-built, or a ref-clip) keeps the old reading.
     """
     tc = getattr(clip, "source_start", None)
     if tc is None:
@@ -247,7 +248,8 @@ def file_in_point(clip) -> Fraction:
         source = Fraction(tc.seconds).limit_denominator(1_000_000)
     media = getattr(clip, "media", None)
     if media is None:
-        return source
+        shown = next((a for a in getattr(clip, "angles", ()) or () if a.picture), None)
+        return source - shown.origin if shown else source
     if media.still:
         return Fraction(0)
     return source - Fraction(media.origin)

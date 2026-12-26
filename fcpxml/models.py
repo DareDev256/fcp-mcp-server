@@ -684,6 +684,23 @@ class MediaRef:
 
 
 @dataclass(frozen=True)
+class AngleUse:
+    """One multicam angle an ``<mc-clip>`` plays.
+
+    ``origin`` puts the mc-clip's clock on the FILE, like
+    :attr:`MediaRef.origin`: the position in the file is ``source_start -
+    origin``. It holds the angle's place in the multicam and the file's own
+    timecode together. An angle is listed only when ONE clip in it covers all
+    of what the mc-clip plays.
+    """
+    path: str
+    origin: Fraction
+    duration: Optional[Fraction] = None
+    picture: bool = True
+    sound: bool = True
+
+
+@dataclass(frozen=True)
 class Transform:
     """An ``<adjust-transform>`` as written.
 
@@ -728,6 +745,8 @@ class Clip:
     # "fit" / None for a clip built by hand, which reads as before: a file
     # clock starting at zero, conformed to fit, untransformed.
     media: Optional[MediaRef] = None
+    # The angles an <mc-clip> plays, () for anything else or when unreadable.
+    angles: Tuple[AngleUse, ...] = ()
     conform: str = "fit"
     transform: Optional[Transform] = None
     # Visual adjustments present on the clip that no preview draws
@@ -807,6 +826,8 @@ class ConnectedClip:
     text: str = ""
     # See Clip: the file behind it and how its picture sits in the frame.
     media: Optional[MediaRef] = None
+    # The angles an <mc-clip> plays, () for anything else or when unreadable.
+    angles: Tuple[AngleUse, ...] = ()
     conform: str = "fit"
     transform: Optional[Transform] = None
     effects: Tuple[str, ...] = ()
