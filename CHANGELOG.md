@@ -10,6 +10,11 @@
 - **Flattening keeps the timing inside the compound, and refuses what it cannot carry.** A transition inside the
   compound no longer pushes the clips after it later. A trimmed compound clip, or one with its own markers or connected
   clips, is now refused instead of being flattened without them. For anyone who flattens compounds edited in Final Cut.
+- **Compound clips exported by Final Cut Pro flatten too.** Final Cut writes `useAudioSubroles="1"` on a plain compound
+  clip; that no longer counts as a setting that would be lost. One that is connected, or whose frame rate or size differs
+  from the project, is refused with the reason.
+- **`create_compound_clip` gives the compound the project's format.** It took the first format listed in the file, which
+  in a project with mixed footage could be another frame rate or size.
 
 ## [0.51.0] - 2026-12-24
 
