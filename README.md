@@ -16,13 +16,13 @@ Python 3.10+ · Final Cut Pro for Mac 10.4 to 12.4 ([compatibility](#compatibili
 claude mcp add fcpxml -e FCP_PROJECTS_DIR=~/Movies -- uvx fcp-mcp-server
 ```
 
-Then open your project in Final Cut Pro and ask Claude to fetch it and work on it. (`File → Export XML…` by hand works too.)
-
-If it saves you an edit, a star on GitHub is how the next editor finds it.
-
 [![A staged close-up of the real ui://fcp/timeline view, drawn large on black, with a caption naming each of Claude's tool calls and its result: the finished cut rewinds and empties, view_timeline draws the imported cut in, then the camera pushes in as the long squat set splits and its pieces slide together (the rests cut), as a marker lands on each lift, and as a B-roll clip marked MOCK is laid in on lane 1 over the long set](docs/assets/hero-watch-claude-cut.gif)](docs/assets/hero-watch-claude-cut.mp4)
 
 Staged close-up of the real app's results · [unedited recording →](docs/assets/hero-unedited-recording.mp4)
+
+Then open your project in Final Cut Pro and ask Claude to fetch it and work on it. (`File → Export XML…` by hand works too.)
+
+If it saves you an edit, a star on GitHub is how the next editor finds it.
 
 **You:** Cut the rest between sets, mark every lift, and put B-roll over the
 long set.
