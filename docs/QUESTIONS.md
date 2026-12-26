@@ -33,6 +33,10 @@ opened in Final Cut on a generated clip, and the J-cut came back out unchanged. 
 `Trim > Detect Edits` leaves ordinary cuts in the XML, so every tool here reads them as it
 reads any cut. [The run](fetch-validation.md).
 
+On 2026-12-26, also in 13.0.1, a compound clip with a dissolve inside it, flattened by
+`flatten_compound_clip` on a generated clip, went into Final Cut and came back out with every
+cut and the dissolve in the same place.
+
 ## Does it work on my multicam project?
 
 Multicam clips in the XML are read, including connected multicam clips on a gap

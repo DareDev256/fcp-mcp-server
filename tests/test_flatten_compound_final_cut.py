@@ -205,3 +205,15 @@ def test_a_first_compound_without_an_offset_starts_at_the_projects_timecode(tmp_
         (_USE, _USE.replace(' offset="3605s"', "")))
     modifier.flatten_compound_clip("Intro")
     assert _spine(modifier) == [("one", 3600), ("two", 3602)]
+
+
+def test_a_missing_start_on_a_timecoded_compound_is_not_its_beginning(tmp_path):
+    """Final Cut 13.0.1 writes back ``start="7200s"`` when given it and nothing
+    when not (2026-12-26), so no ``start`` means 0 there, not the first frame."""
+    modifier = _modifier(
+        tmp_path,
+        ('duration="4s" tcStart="0s"', 'duration="4s" tcStart="7200s"'),
+        ('offset="0s" name="one"', 'offset="7200s" name="one"'),
+        ('offset="2s" name="two"', 'offset="7202s" name="two"'))
+    with pytest.raises(ValueError, match="Nothing was written"):
+        modifier.flatten_compound_clip("Intro")
