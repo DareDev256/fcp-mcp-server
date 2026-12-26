@@ -1,6 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.52.0] - 2026-12-26
+
+Minor release: `flatten_compound_clip` and `create_compound_clip` write different, corrected output. Everything else is
+unchanged. Finding compounds by name, keeping shared ones and the inner timing are by
+[@kolinabir](https://github.com/kolinabir) (#98).
 
 ### Fixed
 - **`flatten_compound_clip` finds compound clips.** On a file read from disk it answered `Clip not found` for every

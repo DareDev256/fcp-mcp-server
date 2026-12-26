@@ -118,6 +118,13 @@ words landed early, by 0.6 s ten minutes into a clip. They land on the frame now
 you used them at those rates. And a clip whose sound you detached in Final Cut Pro 13 was black and silent in previews
 and missing from exports; both halves are read now. Details in [CHANGELOG.md](CHANGELOG.md).
 
+## New in 0.52.0
+
+**Break a compound clip apart by name.** `generate.flatten_compound_clip` used to answer "Clip not found" for compounds
+in a file Final Cut Pro exported. It finds them now, keeps every cut and dissolve inside in place, and leaves the
+compound alone, with the reason, when breaking it apart would lose something. By
+[@kolinabir](https://github.com/kolinabir). Details in [CHANGELOG.md](CHANGELOG.md).
+
 ## New in 0.51.0
 
 **Multicam, synchronized and title clips stay in line.** Editing a storyline that holds one used to leave it behind while
