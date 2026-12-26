@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **`flatten_compound_clip` finds compound clips.** On a file read from disk it answered `Clip not found` for every
+  compound's name, including one `create_compound_clip` had just made. For anyone flattening by name or ID.
+- **Flattening one use of a compound clip no longer breaks the others.** `flatten_compound_clip` removed the compound's
+  media even when another clip still pointed to it. For anyone who uses a compound clip more than once.
+- **Flattening keeps the timing inside the compound, and refuses what it cannot carry.** A transition inside the
+  compound no longer pushes the clips after it later. A trimmed compound clip, or one with its own markers or connected
+  clips, is now refused instead of being flattened without them. For anyone who flattens compounds edited in Final Cut.
+- **Compound clips exported by Final Cut Pro flatten too.** Final Cut writes `useAudioSubroles="1"` on a plain compound
+  clip; that no longer counts as a setting that would be lost. One that is connected, or whose frame rate or size differs
+  from the project, is refused with the reason.
+- **`create_compound_clip` gives the compound the project's format.** It took the first format listed in the file, which
+  in a project with mixed footage could be another frame rate or size.
+
 ## [0.51.0] - 2026-12-24
 
 Minor release: edits on a storyline that holds a title, multicam, synchronized or audition clip now write different,

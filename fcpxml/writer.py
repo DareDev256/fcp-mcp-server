@@ -148,6 +148,10 @@ def list_effects() -> List[Dict[str, str]]:
 # Using named tuples prevents inconsistent ad-hoc tag lists and ensures
 # new clip types only need adding in one place.
 CLIP_TAGS = ('clip', 'asset-clip', 'video', 'ref-clip')
+# What a <ref-clip> that plays its whole compound, unchanged, may carry.
+_PLAIN_REF_CLIP_ATTRS = {'id', 'name', 'ref', 'offset', 'start', 'duration',
+                         'useAudioSubroles', 'modDate'}
+_REF_CLIP_DEFAULTS = {'enabled': '1', 'srcEnable': 'all'}  # the DTD's own defaults
 CLIP_AND_AUDIO_TAGS = ('clip', 'asset-clip', 'video', 'audio', 'ref-clip')
 # Everything Apple's DTD allows on a storyline. Until 0.51 the second row was missing, and the ripple left those behind.
 SPINE_ELEMENT_TAGS = ('clip', 'asset-clip', 'video', 'audio', 'gap', 'transition', 'ref-clip',
@@ -4237,11 +4241,10 @@ class FCPXMLModifier:
         for _, clip in clips_to_group:
             total_duration = total_duration + self._parse_time(clip.get('duration', '0s'))
 
-        # Get format ref
-        format_id = None
-        for fmt_id in self.formats:
-            format_id = fmt_id
-            break
+        # The compound plays inside the project, so it takes the project's format.
+        project_sequence = self.root.find('.//project/sequence')
+        format_id = project_sequence.get('format') if project_sequence is not None else None
+        format_id = format_id or next(iter(self.formats), None)
 
         # Create media resource with nested sequence
         media_id = self._unique_resource_id(resources, 'r_compound1')
@@ -4291,6 +4294,39 @@ class FCPXMLModifier:
 
         return ref_clip
 
+    def _storyline_places(
+        self, spine: ET.Element, start: TimeValue,
+    ) -> Tuple[List[Tuple[ET.Element, Optional[TimeValue]]], TimeValue]:
+        """Each storyline item with its position, and where the storyline ends.
+
+        ``offset`` is optional in the DTD: an item without one follows the item
+        before it. A transition takes no room of its own, and one without an
+        offset gets None, because only its neighbours say where it sits.
+        """
+        placed: List[Tuple[ET.Element, Optional[TimeValue]]] = []
+        end = start
+        for item in spine:
+            offset = item.get('offset')
+            at = end if offset is None else self._parse_time(offset)
+            if item.tag == 'transition':
+                placed.append((item, None if offset is None else at))
+                continue
+            placed.append((item, at))
+            end = at + self._parse_time(item.get('duration', '0s'))
+        return placed, end
+
+    def _same_format(self, one: Optional[str], other: Optional[str]) -> bool:
+        """Whether two format ids mean the same frame rate and picture size."""
+        if one == other:
+            return True
+        a, b = (self.formats.get(i or '', {}).get('element') for i in (one, other))
+        if a is None or b is None:
+            return False
+        return all(a.get(k) == b.get(k) for k in ('width', 'height')) and (
+            frame_duration_from_attr(a.get('frameDuration'))
+            == frame_duration_from_attr(b.get('frameDuration'))
+        )
+
     def flatten_compound_clip(
         self,
         ref_clip_id: str,
@@ -4301,18 +4337,41 @@ class FCPXMLModifier:
         back in the main spine at the ref-clip's position.
 
         Args:
-            ref_clip_id: ID of the ref-clip to flatten.
+            ref_clip_id: ID, name or clip_path of the ref-clip to flatten.
 
         Returns:
             List of extracted clip elements now in the main spine.
         """
         spine = self._get_spine()
-        ref_clip = self._require_clip(ref_clip_id)
+        # The clip index holds no ref-clips, so look them up on the spine.
+        named = [
+            e for e in spine.findall('ref-clip')
+            if ref_clip_id in (e.get('id'), e.get('name'))
+        ]
+        if len(named) > 1:
+            raise ValueError(
+                f"More than one compound clip is called {ref_clip_id}; pass a clip_path"
+            )
+        elsewhere = [] if named else [
+            e for e in self.root.iterfind('.//project//ref-clip')
+            if ref_clip_id in (e.get('id'), e.get('name'))
+        ]
+        ref_clip = (named or elsewhere or [None])[0]
+        if ref_clip is None:
+            ref_clip = self._require_clip(ref_clip_id)
         if ref_clip.tag != 'ref-clip':
             raise ValueError(f"Element is not a ref-clip: {ref_clip_id}")
+        if ref_clip not in list(spine):
+            raise ValueError(
+                f"{ref_clip_id} is not on the main storyline (it is connected, or inside "
+                "another clip); only a compound clip there can be flattened. Nothing was written."
+            )
 
         media_ref = ref_clip.get('ref', '')
-        ref_offset = self._parse_time(ref_clip.get('offset', '0s'))
+        outer = self.root.find('.//project/sequence')
+        outer_start = self._parse_time((outer.get('tcStart') if outer is not None else None) or '0s')
+        ref_offset = next(
+            at for item, at in self._storyline_places(spine, outer_start)[0] if item is ref_clip)
 
         # Find the media resource
         resources = self.root.find('.//resources')
@@ -4330,6 +4389,49 @@ class FCPXMLModifier:
         if inner_spine is None:
             raise ValueError("No spine found in compound clip media")
 
+        sequence = media_elem.find('sequence')
+        inner_start = self._parse_time(sequence.get('tcStart', '0s'))
+        placed, inner_end = self._storyline_places(inner_spine, inner_start)
+
+        # Only a whole, undecorated use can be swapped for its clips. Final Cut
+        # writes useAudioSubroles="1" (play the inner clips' own roles, which is
+        # what flattening leaves) and modDate on plain uses; neither is a setting
+        # that flattening loses.
+        settings = {
+            key for key, value in ref_clip.items()
+            if key not in _PLAIN_REF_CLIP_ATTRS and _REF_CLIP_DEFAULTS.get(key) != value
+        }
+        length = sequence.get('duration')
+        if (
+            len(ref_clip)
+            or settings
+            or self._parse_time(ref_clip.get('start', '0s')) != inner_start
+            or self._parse_time(ref_clip.get('duration', '0s'))
+            != (inner_end - inner_start if length is None else self._parse_time(length))
+        ):
+            raise ValueError(
+                "This compound clip is trimmed, or has its own settings, markers or "
+                "connected clips, which flattening would lose. Nothing was written."
+            )
+
+        if outer is not None and not self._same_format(outer.get('format'), sequence.get('format')):
+            raise ValueError(
+                "This compound clip has a different frame rate or size from the project; its "
+                "clips would not land on the project's frames. Nothing was written."
+            )
+
+        # A compound can be used more than once; its media stays for the others.
+        shared = any(
+            e is not ref_clip and e.get('ref') == media_ref for e in self.root.iter()
+        )
+        # Only these two carry an ID of their own inside a storyline (Apple's DTD).
+        for tag, what in (('text-style-def', 'titles; flattening would repeat their text style IDs'),
+                          ('tracking-shape', 'object tracking; flattening would repeat its IDs')):
+            if shared and inner_spine.find(f'.//{tag}') is not None:
+                raise ValueError(
+                    f"This compound clip is used more than once and has {what}. Nothing was written."
+                )
+
         # Get insert position
         spine_children = list(spine)
         insert_idx = spine_children.index(ref_clip)
@@ -4341,23 +4443,20 @@ class FCPXMLModifier:
 
         # Extract clips from inner spine into main spine
         extracted = []
-        current_offset = ref_offset
-        for child in list(inner_spine):
+        for child, at in placed:
             new_clip = copy.deepcopy(child)
-            new_clip.set('offset', current_offset.to_fcpxml())
+            if at is not None:
+                new_clip.set('offset', (ref_offset + at - inner_start).to_fcpxml())
             spine.insert(insert_idx, new_clip)
             insert_idx += 1
             extracted.append(new_clip)
-            current_offset = current_offset + self._parse_time(
-                child.get('duration', '0s')
-            )
 
             # Index the extracted clip
             clip_name = new_clip.get('name') or new_clip.get('id') or f"flat_{len(self.clips)}"
             self.clips[clip_name] = new_clip
 
         # Clean up media resource
-        if resources is not None:
+        if resources is not None and not shared:
             resources.remove(media_elem)
 
         return extracted
