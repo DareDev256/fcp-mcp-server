@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.53.0] - 2026-12-26
 
 Minor release: one new operation. Previews of a multicam clip change: they now show the frame Final Cut shows, with sound.
 Everything else is unchanged.
