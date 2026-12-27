@@ -2,7 +2,7 @@
 
 ## What This Is
 
-MCP server that reads/writes Final Cut Pro XML (FCPXML) files. 15 grouped tools (`inspect`, `diagnose`, `edit`, `mark`, `generate`, `transcript`, `deliver`, `preview`, `watch`, `index`, `scenes`, `organize`, `find`, `view`, `gen`) are advertised by default, dispatching into 123 underlying operations for timeline analysis, batch editing, QC, generation, multi-track support, media relink, NLE export, transcript-based editing (local Whisper, or ElevenLabs Scribe opt-in for speakers), shot-boundary detection, bulk library organization with a journal-backed `undo`, tiered shot search (transcript → metadata → offline MLX captions), a read-only footage finder for a drive (`find_footage`), a per-cut filmstrip the agent checks its own cuts with (`look`), a review gate on `deliver`, an MCP Apps timeline the host renders inline (`view`), generative fill behind a quote-then-confirm money gate (`gen`), an `expected_sha256` project guard on every filepath action, and LIVE FCP control (push_to_fcp / list_fcp_libraries via Apple events). Set `FCP_MCP_LEGACY_TOOLS=1` to also advertise the 78 flat tool schemas (93 advertised in total; the 45 operations born as group actions — preview, watch, index, scenes, organize, find, view, gen, import_edl_json, transcript_to_captions, captions_to_srt, remove_retakes — have no flat schema). Reads FCPXML 1.8–1.14 (incl. `.fcpxmld` bundles with sidecar preservation), writes 1.13 by default. Dual-mode (XML + Live) direction: `docs/CAPABILITY-AUDIT-2026-06.md`.
+MCP server that reads/writes Final Cut Pro XML (FCPXML) files. 15 grouped tools (`inspect`, `diagnose`, `edit`, `mark`, `generate`, `transcript`, `deliver`, `preview`, `watch`, `index`, `scenes`, `organize`, `find`, `view`, `gen`) are advertised by default, dispatching into 124 underlying operations for timeline analysis, batch editing, QC, generation, multi-track support, media relink, NLE export, transcript-based editing (local Whisper, or ElevenLabs Scribe opt-in for speakers), shot-boundary detection, bulk library organization with a journal-backed `undo`, tiered shot search (transcript → metadata → offline MLX captions), a read-only footage finder for a drive (`find_footage`), a per-cut filmstrip the agent checks its own cuts with (`look`), a review gate on `deliver`, an MCP Apps timeline the host renders inline (`view`), generative fill behind a quote-then-confirm money gate (`gen`), an `expected_sha256` project guard on every filepath action, and LIVE FCP control (push_to_fcp / list_fcp_libraries via Apple events). Set `FCP_MCP_LEGACY_TOOLS=1` to also advertise the 78 flat tool schemas (93 advertised in total; the 45 operations born as group actions — preview, watch, index, scenes, organize, find, view, gen, import_edl_json, transcript_to_captions, captions_to_srt, remove_retakes — have no flat schema). Reads FCPXML 1.8–1.14 (incl. `.fcpxmld` bundles with sidecar preservation), writes 1.13 by default. Dual-mode (XML + Live) direction: `docs/CAPABILITY-AUDIT-2026-06.md`.
 
 ## Architecture
 
@@ -10,7 +10,7 @@ MCP server that reads/writes Final Cut Pro XML (FCPXML) files. 15 grouped tools 
 server.py           — MCP server entry point. 78 flat tool definitions, handlers, resources, prompts.
                       Dispatch dict pattern: TOOL_HANDLERS maps tool names → async handler functions.
 TOOL_GROUPS         — 15 grouped verbs advertised by default. Dispatch into
-                      TOOL_HANDLERS, which holds all 123 handlers. New groups are
+                      TOOL_HANDLERS, which holds all 124 handlers. New groups are
                       defined in tools/ and merged in by _merge_extra_tools().
                       Hiding a tool from list_tools does NOT stop it dispatching.
                       _journaled is the one seam every call crosses: the
@@ -301,6 +301,21 @@ fcpxml/bridges.py   — SpliceKit :9876 / CommandPost :27480. DETECTION ONLY, lo
                       only. Their RPC signatures are unverified; never call them.
 fcpxml/edl.py       — video-use edl.json -> FCPXML. Schema is {sources, ranges, grade?}
                       and ranges[].source is a KEY into sources, NOT a path.
+fcpxml/audio_sync.py — (0.53) Where one recording starts in another, by sound. Plain
+                      Python + ffmpeg (a core install has no numpy). Loudness
+                      curves propose, stretches of the sound VOTE; no majority
+                      = SyncError, never a best guess. Drift is measured and
+                      reported, never corrected.
+fcpxml/multicam.py  — (0.53) place() -> hear() -> turns()/shots() -> document().
+                      Rules seen in Final Cut 13.0.1 (docs/multicam.md):
+                      several mc-source srcEnable="audio" stay live under one
+                      "video"; a sound-only angle keeps a start BETWEEN frames,
+                      on the take's timebase; a subrole survives only on
+                      <audio-channel-source>. shots() uses placement()'s frames,
+                      not the file's length: past them is black. tools/multicam.py
+                      is the action. Clip.angles (parser.angle_origins) is how
+                      every reader finds an mc-clip's place in its file; it has
+                      no MediaRef on purpose (export and stems read src_enable).
 fcpxml/media_clock.py — (0.33) The clock Final Cut gives a FILE, for every writer
                       that makes an asset or a clip (#45). Final Cut puts an
                       asset on its media's QuickTime timecode track (tmcd)

@@ -43,7 +43,7 @@ to drift. A preview built on float seconds drifts against the timeline it
 claims to represent; at 23.976 the drift is visible within a minute.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -254,9 +254,32 @@ RETIMED = "retimed: frame not exact"
 def approximate_reason(item: Any) -> str:
     """Why this clip's frames cannot be read exactly, "" when they can."""
     element = getattr(item, "element", "") or getattr(item, "clip_type", "") or ""
+    if element == "mc-clip" and _shown_angle(item) and not getattr(item, "retimed", False):
+        return ""
     if element in APPROXIMATE:
         return APPROXIMATE[element]
     return RETIMED if getattr(item, "retimed", False) else ""
+
+
+def _shown_angle(item: Any) -> Any:
+    """The multicam angle whose picture this mc-clip shows, None for any other
+    clip or when its place in the file could not be read."""
+    return next((a for a in getattr(item, "angles", ()) or () if a.picture), None)
+
+
+def _angle_sounds(item: Any, segment: Segment, probes: Optional[Mapping[str, SourceInfo]]) -> list[Segment]:
+    """Sound-only segments for the angles an mc-clip is heard from: a multicam
+    interview shows one camera over everyone's mics."""
+    out = []
+    for angle in getattr(item, "angles", ()) or ():
+        source, missing = _resolve(angle.path)
+        probe = (probes or {}).get(source) if not missing else None
+        if angle.sound and (probe is None or probe.has_audio):
+            out.append(replace(
+                segment, source=source, missing=missing, origin=angle.origin, still=False, has_video=False,
+                has_audio=True, file_duration=probe.duration if probe is not None else angle.duration,
+            ))
+    return out
 
 
 def _segment_from(item: Any, lane: int, probes: Optional[Mapping[str, SourceInfo]]) -> Segment:
@@ -271,16 +294,18 @@ def _segment_from(item: Any, lane: int, probes: Optional[Mapping[str, SourceInfo
     """
     duration = _seconds(item.duration)
     src_in = _seconds(getattr(item, "source_start", None))
-    source, missing = _resolve(getattr(item, "media_path", "") or "")
+    media = getattr(item, "media", None)
+    angle = _shown_angle(item) if media is None else None
+    # An angle can hold several files: the one playing here, not its first.
+    source, missing = _resolve(angle.path if angle else getattr(item, "media_path", "") or "")
     tl_in = _seconds(timeline_position(item))
 
-    media = getattr(item, "media", None)
-    origin = Fraction(media.origin) if media is not None else Fraction(0)
+    origin = Fraction((media or angle).origin) if media or angle else Fraction(0)
     still = bool(media.still) if media is not None else source.lower().endswith(_IMAGE_EXTENSIONS)
     width = media.width if media is not None else None
     height = media.height if media is not None else None
     file_duration = (
-        Fraction(media.duration) if media is not None and media.duration else None
+        Fraction((media or angle).duration) if (media or angle) and (media or angle).duration else None
     )
     has_video = bool(media.has_video) if media is not None else True
     # Sound only when the document says this element plays it; a hand-built
@@ -531,14 +556,19 @@ def compile_timeline(
 
     notes: list[str] = []
     lanes: list[Segment] = []
-    below: list[Segment] = []
+    below: list[Segment] = [
+        sound for clip, segment in zip(clips, spine_clips) for sound in _angle_sounds(clip, segment, probes)
+    ]
     for connected in getattr(timeline, "connected_clips", None) or []:
         lane = getattr(connected, "lane", 1)
         if lane <= 0:
+            segment = _segment_from(connected, lane, probes)
             if getattr(connected, "media_path", ""):
-                below.append(_segment_from(connected, lane, probes))
+                below.append(segment)
+            below.extend(_angle_sounds(connected, segment, probes))
             continue
         segment = _segment_from(connected, lane, probes)
+        below.extend(_angle_sounds(connected, segment, probes))
         kind = getattr(connected, "clip_type", "asset-clip")
         if kind in ("title", "caption") or not getattr(connected, "media_path", ""):
             what = "a title" if kind == "title" else "a caption" if kind == "caption" else "no media"

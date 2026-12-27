@@ -217,11 +217,13 @@ def _probes(timeline: Any) -> dict:
     from fcpxml.media_intel import media_src_to_path
 
     for item in items:
-        path = media_src_to_path(getattr(item, "media_path", "") or "")
-        if path and path not in seen:
-            info = probe_source(path)
-            if info is not None:
-                seen[path] = info
+        # An mc-clip is heard from angles it does not show.
+        for src in [getattr(item, "media_path", ""), *(a.path for a in getattr(item, "angles", ()) or ())]:
+            path = media_src_to_path(src or "")
+            if path and path not in seen:
+                info = probe_source(path)
+                if info is not None:
+                    seen[path] = info
     return seen
 
 

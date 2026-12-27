@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+Minor release: one new operation. Previews of a multicam clip change: they now show the frame Final Cut shows, with sound.
+Everything else is unchanged.
+
+### Added
+- **`generate.multicam_interview` builds a multicam interview.** Give it the cameras (`speaker` for whoever each one is on,
+  none for a wide) and each person's mic. It lines the files up by sound, cuts to whoever is talking, uses the wide when
+  two people talk at once or nobody does, and writes a real Final Cut multicam with every mic live under every shot. A
+  file it cannot line up stops it, by name. When the mics cannot tell people apart it writes the synced multicam uncut
+  and says so. Needs ffmpeg; nothing leaves your Mac. For anyone who films a conversation on more than one camera.
+
+### Fixed
+- **Previews of multicam clips show the right frame.** `preview_render`, `look` and the timeline view read an angle at the
+  multicam's time, so a camera that started late or carries timecode showed the wrong moment, and no multicam clip had
+  sound. An angle that changes file inside the clip is still marked "not exact".
+
 ## [0.52.0] - 2026-12-26
 
 Minor release: `flatten_compound_clip` and `create_compound_clip` write different, corrected output. Everything else is
