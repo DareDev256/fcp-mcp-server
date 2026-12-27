@@ -581,6 +581,6 @@ def drift_note(angle: Angle, frame: Fraction) -> Optional[str]:
     if angle.match is None or angle.match.drifted / 2 <= float(frame) / 2:
         return None
     frames = angle.match.drifted / float(frame)
-    return (f"{angle.name} drifts {frames:.1f} frames against the others over the take (its clock runs at a slightly "
+    return (f"{angle.name}: drifts {frames:.1f} frames against the others over the take (its clock runs at a slightly "
             f"different speed). It is lined up in the middle, so it is up to {plural(max(1, round(frames / 2)), 'frame')} "
             "out at each end.")

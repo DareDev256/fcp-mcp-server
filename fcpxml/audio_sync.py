@@ -30,6 +30,8 @@ from operator import mul
 from statistics import median
 from typing import Optional
 
+from .words import plural
+
 RATE = 4000                 # samples a second: speech is recognisable, an hour is 29 MB
 HOP = 80                    # samples per loudness value: 50 a second
 WINDOW = 16384              # samples per stretch matched: about 4 s
@@ -241,7 +243,7 @@ def match(a: Sound, b: Sound) -> Match:
     """Where B starts in A. Raises SyncError when the sound does not say."""
     shortest = MIN_VOTES * WINDOW / RATE
     if min(a.seconds, b.seconds) < shortest:
-        raise SyncError(f"it needs at least {math.ceil(shortest)} seconds of shared sound to line up by")
+        raise SyncError(f"it needs at least {plural(math.ceil(shortest), 'second')} of shared sound to line up by")
     best = None
     for candidate in _candidates(a, b):
         shift = candidate * HOP
@@ -264,6 +266,6 @@ def match(a: Sound, b: Sound) -> Match:
             if best.votes == count:
                 break
     if best is None or best.votes < _needed(best.stretches):
-        said = f"{best.votes} of {best.stretches} stretches agreed" if best else "no stretch matched"
+        said = f"{best.votes} of {plural(best.stretches, 'stretch', 'stretches')} agreed" if best else "no stretch matched"
         raise SyncError(f"its sound does not match the other recordings ({said})")
     return best

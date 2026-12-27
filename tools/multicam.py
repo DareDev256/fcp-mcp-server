@@ -221,7 +221,7 @@ async def handle_multicam_interview(arguments: dict) -> list:
         unfilmed = [n for n in found.names if n not in filmed]
         if unfilmed:
             shown = "the wide shot" if None in filmed else "whoever was on screen"
-            lines.append(f"No camera on {', '.join(unfilmed)}: {shown} stays up while they talk.")
+            lines.append(f"No camera on {', '.join(unfilmed)}: {shown} will stay up while they talk.")
         if not recorders and len(found.names) > 1:
             lines.append("No mics were given, so who is talking was read from the cameras' own sound. Check the cuts.")
     notes = [n for n in (multicam.drift_note(a, frame) for a in angles) if n]
