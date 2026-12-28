@@ -16,6 +16,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from fcpxml import media_input
+
 logger = logging.getLogger(__name__)
 
 # Hard ceiling on a single ffmpeg analysis pass. Decoding audio-only is far
@@ -112,10 +114,12 @@ def detect_beats(
         return None
     try:
         # duration cap bounds memory on adversarially long media
-        y, sr = librosa.load(str(file_path), sr=None, mono=True,
-                             duration=max_analysis_seconds)
+        with media_input.decoded_wav(str(file_path), seconds=max_analysis_seconds) as wav:
+            y, sr = librosa.load(wav, sr=None, mono=True, duration=max_analysis_seconds)
         tempo, frames = librosa.beat.beat_track(y=y, sr=sr)
         beats = librosa.frames_to_time(frames, sr=sr)
+    except media_input.MediaToolError:
+        raise
     except Exception:
         logger.warning("librosa beat analysis failed for %s", file_path)
         return None
@@ -310,7 +314,7 @@ def detect_silence(
         return None
 
     try:
-        result = subprocess.run(
+        result = media_input.run(
             [
                 "ffmpeg", "-hide_banner", "-nostdin",
                 "-i", str(file_path),

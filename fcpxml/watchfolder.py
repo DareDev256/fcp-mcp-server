@@ -21,7 +21,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -55,14 +55,14 @@ def _digest_file(path: Path, digest: "hashlib._Hash") -> None:
         return
 
 
-def _fingerprint(entry: Path) -> str:
+def _fingerprint(entry: Path, allows: Callable[[Path], bool]) -> str:
     """A content fingerprint for a .fcpxml file or a .fcpxmld bundle."""
     digest = hashlib.sha256()
     if entry.is_dir():
         # A bundle. Its own mtime moves when FCP rewrites it, but the sidecars
         # are the payload, so walk them in a stable order.
         for child in sorted(entry.rglob("*")):
-            if child.is_file():
+            if allows(child) and child.is_file():
                 digest.update(str(child.relative_to(entry)).encode())
                 _digest_file(child, digest)
     else:
@@ -73,19 +73,33 @@ def _fingerprint(entry: Path) -> str:
 class Watcher:
     """Snapshot a directory, then report what changed since the snapshot."""
 
-    def __init__(self, directory: str):
+    def __init__(self, directory: str, *, allowed: Callable[[Path], bool] | None = None):
         self.directory = Path(directory)
+        self._allowed = allowed
         self._snapshot: dict[str, str] = {}
         self._baselined = False
 
+    def _allows(self, path: Path) -> bool:
+        if self._allowed is None:
+            return True
+        try:
+            return self._allowed(path.resolve())
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    def allows_export(self, entry: Path) -> bool:
+        return self._allows(entry) and (entry.suffix != ".fcpxmld" or self._allows(entry / "Info.fcpxml"))
+
     def _scan(self) -> dict[str, str]:
+        if not self._allows(self.directory):
+            raise ValueError(f"Watch directory escapes allowed root: {self.directory}")
         if not self.directory.is_dir():
             raise ValueError(f"{self.directory} is not a directory")
         found: dict[str, str] = {}
         for entry in self.directory.iterdir():
-            if not entry.name.endswith(WATCH_EXTENSIONS):
+            if not entry.name.endswith(WATCH_EXTENSIONS) or not self.allows_export(entry):
                 continue
-            found[str(entry)] = _fingerprint(entry)
+            found[str(entry)] = _fingerprint(entry, self._allows)
         return found
 
     def baseline(self) -> None:

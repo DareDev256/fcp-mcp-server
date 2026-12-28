@@ -101,7 +101,7 @@ async def handle_transcript_to_captions(arguments: dict) -> list:
         if not asset.get("src") or host.find("timeMap") is not None or conformed:
             skipped.append((name, "no direct source clock for captions"))
             continue
-        media = srv._validate_media_src(asset["src"])
+        media = srv._validate_media_src(asset["src"], project_media=True)
         srv._enforce_read_roots(str(_transcript_json_path(media)), "Transcript cache")
         if media not in cache:
             cache[media] = _transcript_for(media)

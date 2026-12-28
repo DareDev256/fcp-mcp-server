@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 
+from fcpxml import media_input
+
 logger = logging.getLogger(__name__)
 
 # Model names are used to resolve (and download) model weights, so they are
@@ -37,9 +39,9 @@ ALLOWED_MODELS = (
 # "like" / "so" / "actually" are speech, not noise, unless the user opts in.
 DEFAULT_FILLERS = ("um", "uh", "uhh", "umm", "erm", "ehm", "mmm", "hmm", "mhm")
 
-# Backends. "local" never leaves the machine. "elevenlabs" uploads the whole
-# media file to api.elevenlabs.io (Scribe) and returns speakers and audio
-# events in exchange; it is opt-in per call and needs ELEVENLABS_API_KEY.
+# Backends. "local" never leaves the machine. "elevenlabs" uploads media to
+# api.elevenlabs.io (Scribe) for speakers and audio events. It is opt-in per
+# call and needs ELEVENLABS_API_KEY.
 BACKENDS = ("local", "elevenlabs")
 SCRIBE_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 SCRIBE_MODEL = "scribe_v2"
@@ -306,8 +308,9 @@ def transcribe(
     """Transcribe an audio/video file with word-level timestamps.
 
     ``backend="local"`` runs faster-whisper (optional ``[transcribe]`` extra)
-    and nothing leaves the machine. ``backend="elevenlabs"`` uploads the file
-    to Scribe and adds ``speaker`` on each word plus an ``events`` list.
+    and nothing leaves the machine. ``backend="elevenlabs"`` uploads media to
+    Scribe and adds ``speaker`` on each word plus an ``events`` list. With read
+    roots configured, both backends receive audio decoded by confined FFmpeg.
     Returns ``None`` when the backend is unavailable or the file is
     missing/unreadable.
 
@@ -326,9 +329,19 @@ def transcribe(
     file_path = Path(path)
     if not file_path.is_file():
         return None
-    if backend == "elevenlabs":
+    if backend == "elevenlabs" and not media_input.read_roots():
         return _transcribe_scribe(file_path, language)
     key = str(file_path.resolve())
+    if backend == "elevenlabs":
+        _LAST_FAILURE.pop(key, None)
+        if not os.environ.get(SCRIBE_KEY_ENV, "").strip():
+            return None
+        try:
+            with media_input.decoded_wav(str(file_path)) as wav:
+                return _transcribe_scribe(Path(wav), language)
+        except OSError as exc:
+            _record_failure(key, str(exc))
+            return None
     try:
         from faster_whisper import WhisperModel
     except ImportError:
@@ -336,20 +349,23 @@ def transcribe(
         _record_failure(key, NOT_INSTALLED)
         return None
     try:
-        model = WhisperModel(model_size, compute_type="int8")
-        segments_iter, info = model.transcribe(
-            str(file_path), language=language, word_timestamps=True
-        )
-        segments: List[dict] = []
-        words: List[dict] = []
-        for seg in segments_iter:
-            segments.append(
-                {"text": seg.text.strip(), "start": float(seg.start), "end": float(seg.end)}
+        with media_input.decoded_wav(str(file_path), speech=True) as wav:
+            model = WhisperModel(model_size, compute_type="int8")
+            segments_iter, info = model.transcribe(
+                wav, language=language, word_timestamps=True
             )
-            for w in seg.words or []:
-                words.append(
-                    {"word": w.word.strip(), "start": float(w.start), "end": float(w.end)}
+            segments: List[dict] = []
+            words: List[dict] = []
+            for seg in segments_iter:
+                segments.append(
+                    {"text": seg.text.strip(), "start": float(seg.start), "end": float(seg.end)}
                 )
+                for w in seg.words or []:
+                    words.append(
+                        {"word": w.word.strip(), "start": float(w.start), "end": float(w.end)}
+                    )
+    except media_input.MediaToolError:
+        raise
     except Exception as exc:  # noqa: BLE001 - any decode/model failure is reported, not raised
         logger.warning("whisper transcription failed for %s", file_path, exc_info=True)
         _record_failure(key, f"faster-whisper failed: {type(exc).__name__}: {exc}")

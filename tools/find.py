@@ -11,7 +11,6 @@ Nothing here transcribes or goes online. ``find_index`` warms what can be
 warmed locally; missing transcripts are reported with the tool that makes them.
 """
 
-import json
 from fractions import Fraction
 from pathlib import Path
 
@@ -72,16 +71,7 @@ def _transcript_for(media_path: str):
             data = ix.get_transcript(media_path)
         if data is not None:
             return data
-    sidecar = _media._transcript_json_path(media_path)
-    if sidecar.is_file():
-        try:
-            with open(sidecar) as f:
-                data = json.load(f)
-            if isinstance(data, dict) and isinstance(data.get("words"), list):
-                return data
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-            pass
-    return None
+    return _media._read_transcript_sidecar(_media._transcript_json_path(media_path))
 
 
 def _contexts(filepath: str, clip_filter=None):

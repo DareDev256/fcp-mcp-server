@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -60,16 +61,18 @@ def synthesise(root: Path) -> list[Path]:
     return shots
 
 
-DEMO_DIR = Path(os.environ.get("FCP_DEMO_DIR", "/tmp/fcp-demo"))
-
-
 def main() -> int:
-    shutil.rmtree(DEMO_DIR, ignore_errors=True)
-    DEMO_DIR.mkdir(parents=True)
-    os.chdir(DEMO_DIR)
+    configured = os.environ.get("FCP_DEMO_DIR")
+    if configured:
+        demo_dir = Path(configured).absolute()
+        shutil.rmtree(demo_dir, ignore_errors=True)
+        demo_dir.mkdir(parents=True)
+    else:
+        demo_dir = Path(tempfile.mkdtemp(prefix="fcp-demo-"))
+    os.chdir(demo_dir)
 
     print(f"{DIM}synthesising three 4s shots with ffmpeg…{RESET}")
-    shots = synthesise(DEMO_DIR)
+    shots = synthesise(demo_dir)
 
     Path("edl.json").write_text(json.dumps({
         "sources": {p.stem: p.name for p in shots},

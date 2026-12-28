@@ -59,6 +59,7 @@ from typing import Callable, Optional
 from .disconnected import lift_placeholders
 from .journal import file_hash
 from .media_clock import drop_per_minute, smpte_label
+from .media_input import read_roots
 from .media_intel import media_src_to_path
 from .parser import _MAX_FILE_SIZE_BYTES, original_media_rep
 from .rational import fcp_frame_rate_name, format_exact_seconds, parse_seconds, rational_fps
@@ -714,6 +715,10 @@ class _Cut:
     def _read_sidecars(path: Path) -> list:
         if not path.is_dir():
             return []
+        if read_roots():
+            # Hashing a sidecar reads it: refuse a link that leads out of the bundle.
+            from .writer import FCPXMLModifier
+            FCPXMLModifier._check_bundle_sidecars(path)
         return sorted((str(p.relative_to(path)), file_hash(str(p))) for p in path.rglob("*")
                       if p.is_file() and p.name not in ("Info.fcpxml", ".DS_Store"))
 

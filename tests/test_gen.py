@@ -39,7 +39,7 @@ def _clean(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_price_table_is_dated_and_typed():
-    assert gen.PRICES_AS_OF == "2026-11-12"
+    assert gen.PRICES_AS_OF == "2026-12-28"
     for (provider, model), entry in gen.PRICES.items():
         assert provider in gen.DEFAULT_MODEL, provider
         assert entry["usd_per_second"] is None or isinstance(entry["usd_per_second"], Decimal), model

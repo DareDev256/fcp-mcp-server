@@ -25,9 +25,9 @@ import subprocess
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
-from typing import Optional
+from typing import BinaryIO, Optional
 
-from . import palette
+from . import media_input, palette
 from .words import plural
 
 FONTS = Path(__file__).with_name("fonts")
@@ -286,27 +286,28 @@ class Raster:
 
 # ---- reading pictures in -------------------------------------------------------------
 
-def _raw(args: list, size: int) -> Optional[bytes]:
+def _raw(args: list, size: int, *, media_file: BinaryIO | None = None, generated: bool = False) -> Optional[bytes]:
     if shutil.which("ffmpeg") is None:
         return None
     try:
-        result = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *args],
-                                capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+        result = media_input.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *args],
+                                media_file=media_file, generated=generated, capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         return None
     out = result.stdout
     return out[:size] if result.returncode == 0 and len(out) >= size else None
 
 
-def frame(source: str, at: Fraction, width: int, height: int) -> Optional[Raster]:
+def frame(source: str, at: Fraction, width: int, height: int,
+          *, media_file: BinaryIO | None = None) -> Optional[Raster]:
     """The frame of ``source`` at ``at`` seconds, fitted inside width x height
     (aspect kept, the rest black), or None."""
     if not Path(source).is_file():
         return None
     vf = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
           f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=rgb24")
-    data = _raw(["-ss", str(float(at)), "-i", str(source), "-frames:v", "1", "-vf", vf,
-                 "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], width * height * 3)
+    data = _raw([*media_input.frame_input_args(source, float(at)), "-frames:v", "1", "-vf", vf,
+                 "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], width * height * 3, media_file=media_file)
     if data is None:
         return None
     return Raster(width, height, 3, bytearray(data))
@@ -335,9 +336,9 @@ def image_size(path: str) -> Optional[tuple]:
     if shutil.which("ffprobe") is None:
         return None
     try:
-        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        out = media_input.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                               "stream=width,height", "-of", "csv=p=0", str(path)],
-                             capture_output=True, text=True, timeout=FFMPEG_TIMEOUT_SECONDS).stdout
+                             generated=True, capture_output=True, text=True, timeout=FFMPEG_TIMEOUT_SECONDS).stdout
         w, h = (int(v) for v in out.strip().split(",")[:2])
         return w, h
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -352,7 +353,7 @@ def load(path: str, at: Optional[Fraction] = None) -> Optional[Raster]:
     w, h = size
     args = (["-ss", str(float(at))] if at is not None else []) + ["-i", str(path), "-frames:v", "1",
                                                                   "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
-    data = _raw(args, w * h * 3)
+    data = _raw(args, w * h * 3, generated=True)
     return Raster(w, h, 3, bytearray(data)) if data is not None else None
 
 

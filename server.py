@@ -72,7 +72,7 @@ from fcpxml.transcribe import transcribe  # noqa: F401  (patched by tests; see a
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
 
-__version__ = "0.53.0"
+__version__ = "0.53.1"
 
 server = Server("fcp-mcp-server", version=__version__)
 # Set after construction: the keyword arrived partway through 1.x, and both
@@ -316,7 +316,19 @@ def _enforce_read_roots(filepath: str, what: str) -> None:
 _URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 
 
-def _validate_media_src(src: object, what: str = "Media path") -> str:
+def _resolve_read_path(filepath: str, what: str) -> str:
+    """Confine a direct input to its actual target when read roots are set."""
+    if not READ_ROOTS:
+        return filepath
+    try:
+        resolved = str(Path(filepath).resolve())
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"Cannot resolve {what.lower()}: {filepath}") from exc
+    _enforce_read_roots(resolved, what)
+    return resolved
+
+
+def _validate_media_src(src: object, what: str = "Media path", *, project_media: bool = False) -> str:
     """The path a caller's media ``src`` names, confined to ``READ_ROOTS``.
 
     The check has to judge the file that will be used: a ``file://`` URL is
@@ -335,8 +347,10 @@ def _validate_media_src(src: object, what: str = "Media path") -> str:
     path = os.path.expanduser(media_src_to_path(src))
     if not path or "\x00" in path:
         raise ValueError("src must be a nonempty path without null bytes")
-    _enforce_read_roots(path, what)
-    return path
+    if project_media:
+        _enforce_read_roots(path, what)
+        return path
+    return _resolve_read_path(path, what)
 
 
 def _validate_filepath(filepath: str, allowed_extensions: tuple[str, ...] | None = None) -> str:
@@ -374,6 +388,11 @@ def _validate_filepath(filepath: str, allowed_extensions: tuple[str, ...] | None
         inner = resolved / 'Info.fcpxml'
         if not inner.is_file():
             raise ValueError(f"Invalid bundle (no Info.fcpxml): {filepath}")
+        if READ_ROOTS and not inner.resolve().is_relative_to(resolved):
+            raise ValueError(
+                "File path escapes the allowed roots: the bundle's Info.fcpxml "
+                f"leads outside it: {filepath}"
+            )
         size_target = inner
     elif not resolved.is_file():
         raise ValueError(f"Not a regular file: {filepath}")
@@ -469,7 +488,7 @@ def _validate_directory(
     if allowed_roots:
         roots.extend(allowed_roots)
 
-    if roots and not _within_any_root(directory, roots):
+    if roots and not (_is_within_roots(resolved, roots) if READ_ROOTS else _within_any_root(directory, roots)):
         raise ValueError(
             f"Directory escapes allowed root: "
             f"{resolved} is not under {os.pathsep.join(str(Path(r).resolve()) for r in roots)}"
@@ -483,7 +502,7 @@ def _validate_directory(
 # ============================================================================
 
 def find_fcpxml_files_capped(
-    directory: str, cap: int | None = None
+    directory: str, cap: int | None = None, *, allowed_roots: Sequence[str] = ()
 ) -> tuple[list[str], bool]:
     """Find FCPXML files under *directory*, stopping the walk at *cap* files.
 
@@ -503,6 +522,12 @@ def find_fcpxml_files_capped(
     truncated = False
     for pattern in ("*.fcpxml", "*.fcpxmld"):
         for f in path.rglob(pattern):
+            if allowed_roots:
+                try:
+                    if not _is_within_roots(f.resolve(), allowed_roots):
+                        continue
+                except (OSError, RuntimeError):
+                    continue
             if len(files) >= limit:
                 truncated = True
                 break
@@ -516,6 +541,27 @@ def find_fcpxml_files(directory: str, cap: int | None = None) -> list[str]:
     """Find FCPXML files in a directory (capped — see find_fcpxml_files_capped)."""
     files, _ = find_fcpxml_files_capped(directory, cap)
     return files
+
+
+def _default_project_directories() -> Sequence[str]:
+    if not READ_ROOTS:
+        return [PROJECTS_DIR]
+    try:
+        return [_validate_directory(PROJECTS_DIR, allowed_roots=READ_ROOTS)]
+    except (ValueError, OSError, RuntimeError):
+        return READ_ROOTS
+
+
+def _discover_projects(directories: Sequence[str]) -> tuple[list[str], bool]:
+    files: set[str] = set()
+    for directory in directories:
+        found, truncated = find_fcpxml_files_capped(
+            directory, MAX_DISCOVERY_FILES - len(files), allowed_roots=READ_ROOTS
+        )
+        files.update(found)
+        if truncated:
+            return sorted(files), True
+    return sorted(files), False
 
 
 def format_timecode(tc) -> str:
@@ -908,7 +954,7 @@ def parse_transcript_timestamps(text: str) -> list[dict]:
 
 async def list_resources() -> list[Resource]:
     """Expose discovered FCPXML files as MCP resources, plus the timeline app."""
-    files = find_fcpxml_files(PROJECTS_DIR)
+    files = _discover_projects(_default_project_directories())[0] if READ_ROOTS else find_fcpxml_files(PROJECTS_DIR)
     # The MCP Apps shell. One resource, no project in it: the host renders
     # it once and posts each `view` tool result into it.
     resources = [Resource(
@@ -2336,11 +2382,19 @@ def _detect_duplicate_groups(tl: Any, *, mode: str = "same_source", include_conn
 # ----- READ HANDLERS -----
 
 async def handle_list_projects(arguments: dict) -> Sequence[TextContent]:
-    directory = arguments.get("directory", PROJECTS_DIR)
-    resolved_dir = _validate_directory(
-        directory, allowed_roots=LIST_ROOTS if _SANDBOX_ENABLED else None
-    )
-    files, truncated = find_fcpxml_files_capped(resolved_dir)
+    if READ_ROOTS and "directory" not in arguments:
+        directories = _default_project_directories()
+        directory = ", ".join(directories)
+        files, truncated = _discover_projects(directories)
+    else:
+        directory = arguments.get("directory", PROJECTS_DIR)
+        resolved_dir = _validate_directory(
+            directory, allowed_roots=READ_ROOTS or (LIST_ROOTS if _SANDBOX_ENABLED else None)
+        )
+        if READ_ROOTS:
+            files, truncated = _discover_projects([resolved_dir])
+        else:
+            files, truncated = find_fcpxml_files_capped(resolved_dir)
     if not files:
         return _text_result(f"No FCPXML files found in {directory}")
     notice = (
@@ -3666,7 +3720,8 @@ Saved to: `{result['output_path']}`
 
 async def handle_import_beat_markers(arguments: dict) -> Sequence[TextContent]:
     filepath, output_path = _resolve_io_paths(arguments, "_beats")
-    beats_path = _validate_filepath(arguments["beats_path"], ('.json',))
+    beats_path = _validate_filepath(
+        _resolve_read_path(arguments["beats_path"], "Beats file"), ('.json',))
 
     with open(beats_path, 'r') as f:
         beats_data = json.load(f)
@@ -3880,7 +3935,8 @@ def _format_snap_report(
 
 async def handle_import_srt_markers(arguments: dict) -> Sequence[TextContent]:
     filepath, output_path = _resolve_io_paths(arguments, "_subtitled")
-    srt_path = _validate_filepath(arguments["srt_path"], ('.srt', '.vtt'))
+    srt_path = _validate_filepath(
+        _resolve_read_path(arguments["srt_path"], "Subtitle file"), ('.srt', '.vtt'))
     mode = arguments.get("mode", "first_per_minute")
     marker_type = arguments.get("marker_type", "chapter")
     max_label = arguments.get("max_label_length", 50)
@@ -3954,7 +4010,8 @@ async def handle_import_transcript_markers(arguments: dict) -> Sequence[TextCont
         return _text_result("Provide either 'transcript' (inline text) or 'transcript_path' (path to file)")
 
     if transcript_path:
-        transcript_path = _validate_filepath(transcript_path, ('.txt', '.srt', '.vtt'))
+        transcript_path = _validate_filepath(
+            _resolve_read_path(transcript_path, "Transcript file"), ('.txt', '.srt', '.vtt'))
         transcript = Path(transcript_path).read_text(encoding='utf-8')
 
     transcript, transcript_dropped = _cap_transcript_text(transcript or "")
@@ -4318,7 +4375,17 @@ async def handle_push_to_fcp(arguments: dict) -> Sequence[TextContent]:
     from fcpxml.live import push_to_fcp
 
     filepath = _validate_filepath(arguments["filepath"], ('.fcpxml', '.fcpxmld'))
-    library_location = arguments.get("library_location") or await _ask_library(filepath)
+    library_location = arguments.get("library_location")
+    if library_location and READ_ROOTS:
+        if library_location.startswith("file://"):
+            library_location = Path(_validate_media_src(library_location, "Library location")).as_uri()
+        else:
+            path = Path(library_location)
+            if path.suffix.lower() != ".fcpbundle":
+                path = path.with_suffix(".fcpbundle")
+            library_location = Path(_validate_media_src(str(path), "Library location")).as_uri()
+    if not library_location:
+        library_location = await _ask_library(filepath)
 
     # Every push sends an options-injected sibling copy (never the
     # original): `_import.fcpxml`, or `_import.fcpxmld` for a bundle, which
@@ -4696,12 +4763,14 @@ TOOL_GROUPS: dict[str, dict] = {
 import sys  # noqa: E402
 
 import tools as _extra_tools  # noqa: E402
+from fcpxml import media_input as _media_input  # noqa: E402
 
 # Hand tools/ the live module object rather than letting it `import server`.
 # In production this file runs as __main__, so that import would execute a
 # second copy under a different name, with its own handler registry and its own
 # sandbox state.
 _extra_tools.bind_server(sys.modules[__name__])
+_media_input.bind_read_roots(lambda: READ_ROOTS)
 
 def _merge_extra_tools(
     groups: dict, handlers: dict, into_groups: dict, into_handlers: dict
@@ -4949,6 +5018,17 @@ def _project_guard(arguments: dict) -> list[TextContent] | None:
         return _text_result(
             "Refused: expected_sha256 must be a hex string and needs a filepath to check against."
         )
+    if READ_ROOTS:
+        # A hash is a read. This runs before the handler validates, so it must too.
+        try:
+            if Path(filepath).suffix.lower() in (".fcpxml", ".fcpxmld"):
+                _validate_filepath(filepath, (".fcpxml", ".fcpxmld"))
+            else:
+                _validate_filepath(_resolve_read_path(filepath, "File path"))
+        except FileNotFoundError:
+            pass  # reported below, in the guard's own words
+        except ValueError as exc:
+            return _text_result(f"Refused: {exc}")
     current = _journal.file_hash(filepath)
     if current is None:
         return _text_result(f"Refused: {filepath} does not exist, so it cannot match expected_sha256.")
@@ -5091,6 +5171,8 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> Sequence[TextConten
         return _text_result(f"File not found: {e}")
     except ValueError as e:
         return _text_result(f"Validation error: {e}")
+    except _media_input.MediaToolError as e:
+        return _text_result(str(e))
     except KeyError as e:
         action = arguments.get("action") if name in TOOL_GROUPS else name
         missing = str(e).strip("'\"")

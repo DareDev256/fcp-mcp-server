@@ -63,10 +63,13 @@ from .writer import (
 # never under-promises. Every entry names the page it was read on and whether
 # that page is the VENDOR'S OWN (``confirmed``) or a reseller, blog or nothing
 # (``confirmed: False``, printed as UNVERIFIED on every quote). None of it is
-# verified against an invoice. Read on PRICES_AS_OF:
+# verified against an invoice. Read on PRICES_AS_OF (2026-12-28: all five
+# pages re-read, every figure unchanged; Kling and Wan 5/10 s steps checked
+# against fal's OpenAPI schema):
 #
 # - Gemini Omni 1.2 Flash: $12.00 per 1M output video tokens at 5,792 tokens per
-#   second of 720p, "approximately $0.07 per second"; 3 to 15 s clips. Omni 1.1
+#   second of 720p, "approximately $0.07 per second"; up to 15 s (the page
+#   read on 2026-12-28 states no minimum). Omni 1.1
 #   ($17.50/1M, ~$0.10/s) routes to 1.2 and bills at 1.2 rates from 2026-12-03,
 #   so 1.1 left this table. The page states no per-call minimum; a developer
 #   forum report (secondary, unconfirmed) says every call was metered as 10 s,
@@ -83,7 +86,7 @@ from .writer import (
 #
 # tests/test_gen.py fails when PRICES_AS_OF is older than PRICE_MAX_AGE_DAYS;
 # the daily CI run is what notices. Update the date only when the numbers are.
-PRICES_AS_OF = "2026-11-12"
+PRICES_AS_OF = "2026-12-28"
 PRICE_MAX_AGE_DAYS = 45
 
 PRICES: dict[tuple[str, str], dict[str, Any]] = {

@@ -7,7 +7,7 @@ name = "fcp-mcp-server"
 
 
 
-version = "0.53.0"
+version = "0.53.1"
 
 description = "AI tools for Final Cut Pro (MCP server): read, edit and generate FCPXML timelines from Claude. 15 grouped tools (124 operations): timeline analysis, batch editing, QC, generation, multi-track, NLE export, media relink, .fcpxmld bundles, media analysis (silence, beats, shot boundaries, Whisper or ElevenLabs transcripts), a SQLite cache, proxy preview with source-media checks, an export watch folder, EDL import, an undo journal, a review gate on delivery, bulk organize, shot search with offline captions."
 readme = "README.md"
@@ -129,8 +129,11 @@ line-length = 100
 exclude = ["docs/"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "W"]
+select = ["E", "F", "I", "N", "W", "S314", "S105", "S108"]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S314", "S105", "S108"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

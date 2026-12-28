@@ -121,7 +121,9 @@ def _decorate(path: Path, media: dict) -> None:
     """Roles, lower thirds, the music bed and the whooshes, written into the
     imported cut the way Final Cut writes them (anchored items on their
     parent's clock: offset = parent start + (record time - parent offset))."""
-    tree = ET.parse(path)
+    from fcpxml.safe_xml import safe_parse
+
+    tree = safe_parse(path)
     root = tree.getroot()
     resources = root.find("resources")
     # the cameras' files are 1100 s long: declare them so (the EDL import

@@ -26,6 +26,7 @@ from mcp.types import TextContent
 
 from fcpxml import edit_profiles as _profiles
 from fcpxml import index as _index
+from fcpxml import media_input
 from fcpxml import progress as _progress
 from fcpxml import transcript_pack as _tpack
 from fcpxml.media_intel import (
@@ -274,7 +275,8 @@ AUDIO_MEDIA_EXTENSIONS = (
 
 async def handle_detect_beats(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
-    media_path = srv._validate_filepath(arguments["media_path"], AUDIO_MEDIA_EXTENSIONS)
+    media_path = srv._resolve_read_path(arguments["media_path"], "Media path")
+    media_path = srv._validate_filepath(media_path, AUDIO_MEDIA_EXTENSIONS)
 
     result = _beats_cached(media_path)
     if result is None:
@@ -362,16 +364,24 @@ def _cache_satisfies(data: dict, backend: str) -> bool:
     return backend == "local" or is_diarized(data)
 
 
-def _read_transcript_sidecar(path: Path) -> dict | None:
+def _read_sidecar_json(path: Path) -> dict | None:
+    """A sidecar's JSON object. With read roots set, a cache file that leads outside them is not read."""
     if path.is_file():
         try:
-            with path.open() as f:
+            roots = media_input.read_roots()
+            stream = media_input.open_input(os.path.realpath(path), roots) if roots else path.open()
+            with stream as f:
                 data = json.load(f)
-            if isinstance(data, dict) and isinstance(data.get("words"), list):
+            if isinstance(data, dict):
                 return data
         except (OSError, json.JSONDecodeError, UnicodeDecodeError):
             pass
     return None
+
+
+def _read_transcript_sidecar(path: Path) -> dict | None:
+    data = _read_sidecar_json(path)
+    return data if data is not None and isinstance(data.get("words"), list) else None
 
 
 def _load_or_transcribe(
@@ -383,6 +393,11 @@ def _load_or_transcribe(
     transcription a one-time cost per media file across all transcript tools.
     """
     srv = _common.tools.server_module()
+    if media_input.read_roots():
+        try:
+            srv._resolve_read_path(media_path, "Media source")
+        except ValueError as exc:
+            return None, str(exc)
     json_path = _transcript_json_path(media_path)
     data = _read_transcript_sidecar(json_path)
     if data is not None and _cache_satisfies(data, backend):
@@ -395,11 +410,12 @@ def _load_or_transcribe(
             return data, ""
     result = srv.transcribe(media_path, model_size=model, language=language, backend=backend)
     if result is None:
+        reason = failure_reason(media_path)
         if backend == "elevenlabs":
             if not os.environ.get(SCRIBE_KEY_ENV, "").strip():
                 return None, f"elevenlabs backend needs {SCRIBE_KEY_ENV} set in the server's environment"
-            return None, "untranscribable (api.elevenlabs.io request failed or media unreadable)"
-        reason = failure_reason(media_path)
+            return None, ("untranscribable (api.elevenlabs.io request failed or media unreadable)"
+                          if not media_input.read_roots() or not reason else f"untranscribable ({reason})")
         if reason:
             return None, f"untranscribable ({reason})"
         return None, "untranscribable (faster-whisper not installed or media unreadable)"

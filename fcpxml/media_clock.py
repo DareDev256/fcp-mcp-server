@@ -34,6 +34,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Optional
 
+from fcpxml import media_input
 from fcpxml.rational import format_exact_seconds, format_seconds, to_frames
 
 PROBE_TIMEOUT_SECONDS = 30
@@ -299,7 +300,7 @@ def read_clock(path: str) -> MediaClock:
     if shutil.which("ffprobe") is None:
         return MediaClock(source=UNREAD, note="ffprobe is not installed")
     try:
-        result = subprocess.run(
+        result = media_input.run(
             ["ffprobe", "-v", "error", "-show_entries",
              "stream=codec_type,codec_tag_string,r_frame_rate,avg_frame_rate,sample_rate"
              ":stream_tags=timecode:format=format_name:format_tags=timecode,time_reference",

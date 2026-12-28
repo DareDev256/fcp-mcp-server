@@ -32,8 +32,13 @@ async def handle_watch_start(args: dict):
             "watch_start needs a directory. Pass 'directory', or set "
             "FCP_WATCH_DIR to your Final Cut Pro export destination."
         )
-    watcher = Watcher(str(directory))
+    srv = tools.server_module()
+    roots = srv.READ_ROOTS
+    list_roots = roots or (srv.LIST_ROOTS if srv._SANDBOX_ENABLED else None)
     try:
+        if list_roots:
+            directory = srv._validate_directory(str(directory), allowed_roots=list_roots)
+        watcher = Watcher(str(directory), allowed=(lambda path: srv._is_within_roots(path, roots)) if roots else None)
         watcher.baseline()
     except ValueError as exc:
         return text_result(f"Cannot watch: {exc}")
@@ -92,7 +97,8 @@ async def handle_watch_pull(args: dict):
     _STATE["last"] = found
     lines = [f"Export detected: {found}"]
 
-    if previous and previous != found and Path(previous).exists():
+    if (previous and previous != found and watcher.allows_export(Path(previous))
+            and watcher.allows_export(Path(found)) and Path(previous).exists()):
         try:
             lines.append(format_diff(compare_timelines(previous, found)))
         except (ValueError, OSError) as exc:
@@ -165,8 +171,8 @@ async def handle_fetch_project(args: dict):
                            "more than one library open).")
     srv = tools.server_module()
     # A library open in Final Cut is the editor's own choice; one named in the call stays inside the allowed folders.
-    library = srv._validate_directory(os.path.expanduser(library),
-                                      allowed_roots=srv.LIST_ROOTS or None if args.get("library") else None)
+    roots = srv.READ_ROOTS or srv.LIST_ROOTS
+    library = srv._validate_directory(os.path.expanduser(library), allowed_roots=roots if args.get("library") else None)
     try:
         got, target = await asyncio.to_thread(fcp_library.export_project, library, folder,
                                               args.get("project") or None, args.get("event") or None, now)

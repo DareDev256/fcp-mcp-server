@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.53.1] - 2026-12-28
+
+Security release. It changes behaviour only when `FCP_PROJECTS_DIRS` is set; upgrade if you use it.
+
+### Security
+- **Reads stay inside `FCP_PROJECTS_DIRS`.** `preview_frame` and `preview_check` read a `source` outside those folders.
+  They are refused now. The same confinement covers media named by a project, playlist and reference files that lead
+  outside, transcription, scene detection, beat detection, multicam sync, transcript caches, subtitle, transcript and
+  beat files, `.fcpxmld` bundles, `watch_start`, `list_projects` and resource listing.
+
+### Changed
+- With `FCP_PROJECTS_DIRS` set, media that a project keeps outside those folders (another drive, say) is now refused
+  and named. Add its folder to the list to allow it.
+- With `FCP_PROJECTS_DIRS` set, reading media needs FFmpeg 6.1 or newer.
+- With it unset, nothing changes.
+
+### Fixed
+- Video generation price table re-read from the vendor pages on 2026-12-28; no price changed.
+- Ruff `S314`, `S105` and `S108` are now enforced in CI, as the README said.
+
 ## [0.53.0] - 2026-12-26
 
 Minor release: one new operation. Previews of a multicam clip change: they now show the frame Final Cut shows, with sound.

@@ -30,6 +30,8 @@ from operator import mul
 from statistics import median
 from typing import Optional
 
+from fcpxml import media_input
+
 from .words import plural
 
 RATE = 4000                 # samples a second: speech is recognisable, an hour is 29 MB
@@ -87,12 +89,14 @@ def decode(path: str, channel: Optional[int] = None) -> Sound:
         raise SyncError("ffmpeg is not installed, and lining recordings up reads their sound with it")
     chain = f"pan=mono|c0=c{channel - 1}," if channel else ""
     try:
-        done = subprocess.run(
+        done = media_input.run(
             ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0",
              "-af", f"{chain}aresample={RATE}:async=1:first_pts=0,highpass=f=150",
              "-ac", "1", "-f", "s16le", "-"],
             capture_output=True, timeout=DECODE_TIMEOUT_SECONDS,
         )
+    except media_input.OutsideReadRootsError as exc:
+        raise SyncError(str(exc)) from exc
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SyncError(f"its sound could not be read ({type(exc).__name__})") from exc
     if done.returncode != 0 or not done.stdout:

@@ -256,7 +256,7 @@ async def handle_set_custom_lut(arguments: dict) -> list:
     lut = arguments.get("lut_path")
     if not isinstance(lut, str) or not lut or "\x00" in lut:
         raise ValueError("lut_path must be a nonempty path without null bytes")
-    _common.tools.server_module()._enforce_read_roots(lut, "LUT path")
+    lut = _common.tools.server_module()._resolve_read_path(lut, "LUT path")
     computed, _, name = custom_lut.lut_reference(lut, arguments.get("name")).partition(":")
     lut_id = arguments.get("lut_id") or computed
     source = "given" if arguments.get("lut_id") else "file_name"
