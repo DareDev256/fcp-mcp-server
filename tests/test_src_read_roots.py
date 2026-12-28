@@ -288,6 +288,10 @@ def media_project(box, monkeypatch):
     root, outside = box
     monkeypatch.setenv("FCP_MCP_INDEX", "off")
 
+    # Confined reads decode through ffmpeg, so a runner without it cannot run these.
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg/ffprobe not installed")
+
     def make(kind, *, duration=1):
         if kind == "file":
             source = _video(root / "clip.mp4", audio=True, duration=duration)
