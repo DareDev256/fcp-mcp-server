@@ -64,7 +64,7 @@ async def handle_find_footage(args: dict):
     if refused:
         return text_result(refused)
     srv = tools.server_module()
-    srv._validate_directory(root, allowed_roots=srv.LIST_ROOTS if srv._SANDBOX_ENABLED else None)
+    root = srv._validate_directory(root, allowed_roots=srv.READ_ROOTS or (srv.LIST_ROOTS if srv._SANDBOX_ENABLED else None))
 
     kinds = footage.KINDS if kind == "all" else (kind,)
     found = footage.scan(root, kinds=kinds, name=args.get("name") or None, first=first, last=last,

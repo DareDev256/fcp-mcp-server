@@ -79,6 +79,13 @@ def test_the_sweep_actually_walks_the_repo():
     assert "CHANGELOG.md" not in names
 
 
+def test_readme_test_file_count_is_reproducible():
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    count = len(list((REPO / "tests").glob("test_*.py")))
+    assert f"{count} test files" in readme
+    assert "find tests -maxdepth 1 -name 'test_*.py' | wc -l" in readme
+
+
 # ---------------------------------------------------------------------------
 # One name
 # ---------------------------------------------------------------------------

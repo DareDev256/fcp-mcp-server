@@ -35,6 +35,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Optional
 
+from fcpxml import media_input
+
 from .words import plural
 
 VIDEO =(".mp4", ".mov", ".m4v", ".mxf", ".mts", ".m2ts", ".avi", ".mkv", ".webm", ".mpg", ".mpeg")
@@ -198,9 +200,10 @@ def probe_duration(path: str) -> Optional[Fraction]:
     """A video's length from ffprobe, or None (no ffprobe, unreadable)."""
     if shutil.which("ffprobe") is None:
         return None
+    protocols = [] if media_input.read_roots() else ["-protocol_whitelist", "file"]
     try:
-        result = subprocess.run(
-            ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration",
+        result = media_input.run(
+            ["ffprobe", "-v", "error", *protocols, "-show_entries", "format=duration",
              "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL,
         )

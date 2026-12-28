@@ -48,6 +48,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from fcpxml.media_input import read_roots, still_loop_args
 from fcpxml.media_intel import media_src_to_path
 from fcpxml.models import timeline_position
 from fcpxml.words import plural
@@ -812,7 +813,7 @@ def _input_args(piece: Piece) -> list[str]:
         # A still has no clock: loop its one picture for as long as it plays.
         # Seeking into it (the pre-0.28 "-ss 3600") finds nothing at all.
         return [
-            "-loop", "1", "-framerate", str(FPS),
+            *still_loop_args(), "-framerate", str(FPS),
             "-t", f"{float(Fraction(piece.frames + 2, FPS)):.6f}", "-i", piece.source,
         ]
     # -ss before -i is the fast seek; -t bounds the read so a two-second cut
@@ -878,6 +879,23 @@ def graph_to_args(graph: FilterGraph, out_path: str, height: int = 480) -> list[
     args: list[str] = ["ffmpeg", "-hide_banner", "-nostdin", "-y"]
     chains: list[str] = []
     inputs = 0
+    reuse_inputs = bool(read_roots())
+    input_numbers: dict[tuple[str, ...], int] = {}
+
+    def add_input(options: list[str]) -> int:
+        nonlocal inputs
+        # The same seek window can feed several filters from one demuxer.
+        # Different windows still need independent file positions.
+        key = tuple(options)
+        if reuse_inputs and key in input_numbers:
+            return input_numbers[key]
+        number = inputs
+        inputs += 1
+        args.extend(options)
+        if reuse_inputs:
+            input_numbers[key] = number
+        return number
+
     for number, piece in enumerate(graph.pieces):
         black = (
             f"color=c=black:s={canvas_w}x{canvas_h}:r={FPS},format=yuv420p,"
@@ -886,16 +904,15 @@ def graph_to_args(graph: FilterGraph, out_path: str, height: int = 480) -> list[
         if piece.source is None:
             chains.append(f"{black}[p{number}]")
             continue
-        args += _input_args(piece)
+        source_input = add_input(_input_args(piece))
         width, height_px, x, y = placement(graph, graph.segments[piece.segment], height)
-        chains.append(_picture_chain(f"[{inputs}:v]", piece, (width, height_px), f"[s{number}]"))
+        chains.append(_picture_chain(f"[{source_input}:v]", piece, (width, height_px), f"[s{number}]"))
         chains.append(f"{black}[b{number}]")
         # eof_action=repeat holds the last frame when a file ends short.
         chains.append(
             f"[b{number}][s{number}]overlay=x={x}:y={y}:eof_action=repeat,"
             f"trim=end_frame={piece.frames},setpts=PTS-STARTPTS,format=yuv420p[p{number}]"
         )
-        inputs += 1
 
     by_segment = {piece.segment: number for number, piece in enumerate(graph.pieces)}
     linked = {
@@ -953,12 +970,12 @@ def graph_to_args(graph: FilterGraph, out_path: str, height: int = 480) -> list[
                     f"{clear},trim=end_frame={piece.start - cursor},setpts=PTS-STARTPTS{label}"
                 )
                 parts.append(label)
-            args += _input_args(piece)
+            source_input = add_input(_input_args(piece))
             width, height_px, x, y = placement(graph, graph.segments[piece.segment], height)
             source, canvas, label = (
                 f"[t{number}s{len(parts)}]", f"[t{number}c{len(parts)}]", f"[t{number}p{len(parts)}]"
             )
-            chains.append(_picture_chain(f"[{inputs}:v]", piece, (width, height_px), source, "yuva420p"))
+            chains.append(_picture_chain(f"[{source_input}:v]", piece, (width, height_px), source, "yuva420p"))
             chains.append(f"{clear},trim=end_frame={piece.frames},setpts=PTS-STARTPTS{canvas}")
             chains.append(
                 f"{canvas}{source}overlay=x={x}:y={y}:eof_action=repeat:format=yuv420,"
@@ -966,7 +983,6 @@ def graph_to_args(graph: FilterGraph, out_path: str, height: int = 480) -> list[
             )
             parts.append(label)
             cursor = piece.start + piece.frames
-            inputs += 1
         stream = f"[track{number}]"
         chains.append(f"{''.join(parts)}concat=n={len(parts)}:v=1:a=0{stream}")
         out = "[vout]" if number == len(tracks) - 1 else f"[o{number}]"
@@ -984,12 +1000,12 @@ def graph_to_args(graph: FilterGraph, out_path: str, height: int = 480) -> list[
         )
         labels = []
         for number, sound in enumerate(graph.audio):
-            args += [
+            source_input = add_input([
                 "-ss", f"{float(sound.read_in):.6f}",
                 "-t", f"{float(sound.read_len):.6f}",
                 "-i", sound.source,
-            ]
-            chain = f"[{inputs}:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS"
+            ])
+            chain = f"[{source_input}:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS"
             if sound.fade_in > 0:
                 chain += f",afade=t=in:st=0:d={float(sound.fade_in):.6f}"
             if sound.fade_out > 0:
@@ -1001,7 +1017,6 @@ def graph_to_args(graph: FilterGraph, out_path: str, height: int = 480) -> list[
             chain += f",adelay=delays={delay}:all=1[a{number}]"
             chains.append(chain)
             labels.append(f"[a{number}]")
-            inputs += 1
         chains.append(
             f"[abed]{''.join(labels)}amix=inputs={len(labels) + 1}:duration=first"
             f":dropout_transition=0:normalize=0[aout]"

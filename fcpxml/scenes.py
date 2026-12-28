@@ -21,6 +21,8 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+from fcpxml import media_input
+
 logger = logging.getLogger(__name__)
 
 SCENE_TIMEOUT_SECONDS = 300
@@ -40,6 +42,8 @@ _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d\d):(\d\d(?:\.\d+)?)")
 
 
 def backends_available() -> dict[str, bool]:
+    if media_input.read_roots():
+        return {"content": False, "adaptive": False, "ffmpeg": shutil.which("ffmpeg") is not None}
     try:
         import scenedetect  # noqa: F401
 
@@ -106,7 +110,7 @@ def _ffmpeg_backend(path: str, threshold: float, min_scene_len: float) -> Option
     if shutil.which("ffmpeg") is None:
         return None
     try:
-        result = subprocess.run(
+        result = media_input.run(
             [
                 "ffmpeg", "-hide_banner", "-nostdin", "-i", path,
                 "-an", "-vf", f"select='gt(scene,{threshold})',metadata=print,showinfo",
@@ -173,11 +177,11 @@ def detect_scenes(
         raise ValueError(f"min_scene_len must be between 0 and 3600 seconds, got {min_scene_len}")
     if not Path(path).is_file():
         return None
-    if backend in ("content", "adaptive"):
-        return _scenedetect_backend(path, backend, threshold, min_scene_len)
-    if backend == "ffmpeg":
+    if media_input.read_roots() or backend == "ffmpeg":
         return _ffmpeg_backend(path, threshold if threshold is not None else FFMPEG_DEFAULT_THRESHOLD,
                                min_scene_len)
+    if backend in ("content", "adaptive"):
+        return _scenedetect_backend(path, backend, threshold, min_scene_len)
     result = _scenedetect_backend(path, "content", threshold, min_scene_len)
     if result is not None:
         return result

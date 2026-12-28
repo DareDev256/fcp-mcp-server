@@ -36,7 +36,9 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from fcpxml import media_input
 
 from . import disconnected
 from .models import (
@@ -457,7 +459,7 @@ def _probe_audio_info(src: str) -> Optional[Dict[str, Any]]:
     if not path.is_file():
         return None
     try:
-        result = subprocess.run(
+        result = media_input.run(
             ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
              '-show_entries', 'stream=sample_rate,channels,duration',
              '-show_entries', 'format=duration',
@@ -478,7 +480,7 @@ def _probe_audio_info(src: str) -> Optional[Dict[str, Any]]:
                 }
     except (OSError, subprocess.TimeoutExpired, ValueError):
         pass
-    if path.suffix.lower() == '.wav':
+    if path.suffix.lower() == '.wav' and not media_input.read_roots():
         try:
             import wave
             with wave.open(str(path), 'rb') as wf:
@@ -548,7 +550,7 @@ def _ensure_video_asset(
     # Build ffmpeg command: still image → video with specified duration
     cmd = [
         'ffmpeg', '-y',
-        '-loop', '1',
+        *media_input.still_loop_args(),
         '-i', str(path),
         '-c:v', 'prores_ks',
         '-profile:v', '0',
@@ -560,7 +562,7 @@ def _ensure_video_asset(
         str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=120)
+        media_input.run(cmd, check=True, capture_output=True, timeout=120)
     except FileNotFoundError:
         raise FileNotFoundError(
             "ffmpeg not found. Install ffmpeg to use still image auto-conversion: "
@@ -2158,7 +2160,7 @@ class FCPXMLModifier:
         Returns:
             ``(asset_dict, asset_id)``, like :meth:`_resolve_asset`.
         """
-        from .gen import _ensure_format, probe_media
+        from .gen import _ensure_format
         from .media_clock import media_url, read_clock
         from .media_intel import media_src_to_path
         from .rational import format_seconds
@@ -2170,7 +2172,7 @@ class FCPXMLModifier:
                 return asset, asset_id
         if not Path(path).is_file():
             raise ValueError(f"src not found: {path}")
-        probe = probe_media(path)
+        probe = media_input.probe_video(path)
         if probe is None:
             raise ValueError(
                 f"{Path(path).name}: no picture ffprobe could read (is ffprobe installed?). "
@@ -2505,6 +2507,8 @@ class FCPXMLModifier:
         find: str,
         replace: str,
         dry_run: bool = False,
+        *,
+        check_target: Callable[[str], str] | None = None,
     ) -> Dict[str, Any]:
         """Bulk-rewrite media source paths (programmatic relink).
 
@@ -2525,6 +2529,8 @@ class FCPXMLModifier:
             replace: New path prefix to substitute.
             dry_run: When True, report what would change without
                 mutating the tree.
+            check_target: Optionally validate and resolve each path before
+                checking if it exists.
 
         Returns:
             Summary dict: ``total_assets``, ``relinked`` (reference
@@ -2560,6 +2566,7 @@ class FCPXMLModifier:
                 if old_path != find_path and not old_path.startswith(find_path + '/'):
                     continue
                 new_path = replace_path + old_path[len(find_path):]
+                target_path = check_target(new_path) if check_target else new_path
                 new_src = 'file://' + quote(new_path) if was_url else new_path
                 if not dry_run:
                     node.set('src', new_src)
@@ -2570,7 +2577,7 @@ class FCPXMLModifier:
                     'asset': info.get('name') or asset_id,
                     'old': old_src,
                     'new': new_src,
-                    'target_exists': Path(new_path).exists(),
+                    'target_exists': Path(target_path).exists(),
                 })
 
         return {

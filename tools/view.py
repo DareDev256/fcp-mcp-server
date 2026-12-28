@@ -36,7 +36,7 @@ from typing import Optional
 
 import tools
 from fcpxml import index as _index
-from fcpxml import journal, render, timeline_app
+from fcpxml import journal, media_input, render, timeline_app
 from fcpxml.mcp_compat import ToolReply
 from fcpxml.media_intel import media_src_to_path
 from fcpxml.words import plural
@@ -103,7 +103,7 @@ def _measure_peaks(path: str) -> Optional[list]:
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", path, "-map", "0:a:0", "-ac", "1",
            "-ar", str(PEAK_AUDIO_RATE), "-f", "s16le", "pipe:1"]
     try:
-        run = subprocess.run(cmd, capture_output=True, timeout=300)
+        run = media_input.run(cmd, capture_output=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if run.returncode != 0:

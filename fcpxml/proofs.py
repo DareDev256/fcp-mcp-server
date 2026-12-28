@@ -49,9 +49,10 @@ import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from typing import Optional
+from typing import BinaryIO, Optional
 
 from . import filtergraph as fg
+from . import media_input
 from . import raster as rs
 from .rational import nominal_fps, rational_fps, to_frames
 from .words import plural
@@ -144,9 +145,10 @@ def frame_seek(t: Fraction, fps) -> Fraction:
     return max(Fraction(0), (frame_number(t, rate) - Fraction(1, 4)) / rate)
 
 
-def exact_frame(source: str, t: Fraction, fps, width: int, height: int) -> Optional[rs.Raster]:
+def exact_frame(source: str, t: Fraction, fps, width: int, height: int,
+                *, media_file: BinaryIO | None = None) -> Optional[rs.Raster]:
     """Read the frame named by the timecode."""
-    return rs.frame(source, frame_seek(t, fps), width, height)
+    return rs.frame(source, frame_seek(t, fps), width, height, media_file=media_file)
 
 
 def video_segments(graph) -> list:
@@ -569,15 +571,16 @@ def ruler_ticks(start: Fraction, end: Fraction, x0: int, x1: int) -> list:
     return out
 
 
-def _samples(source: str, start: Fraction, end: Fraction) -> Optional[list]:
+def _samples(source: str, start: Fraction, end: Fraction, *, media_file: BinaryIO | None = None) -> Optional[list]:
     """Mono 16-bit samples of the range at AUDIO_RATE, or None (no audio)."""
     if shutil.which("ffmpeg") is None:
         return None
     try:
-        result = subprocess.run(
+        result = media_input.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", str(float(start)),
-             "-t", str(float(end - start)), "-i", str(source), "-map", "0:a:0", "-ac", "1", "-ar", str(AUDIO_RATE),
-             "-f", "s16le", "pipe:1"], capture_output=True, timeout=rs.FFMPEG_TIMEOUT_SECONDS)
+             "-t", str(float(end - start)), "-i", str(source), "-map", "0:a:0", "-ac", "1",
+             "-ar", str(AUDIO_RATE), "-f", "s16le", "pipe:1"],
+            media_file=media_file, capture_output=True, timeout=rs.FFMPEG_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0 or not result.stdout:
@@ -750,7 +753,7 @@ def scale_ticks(threshold_db: float) -> list:
 
 def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, cut: Optional[Fraction] = None,
                  frames: int = CHECK_FRAMES, fps=None, kept: Optional[list] = None,
-                 threshold_db: float = SILENCE_DB, record_fps=None) -> dict:
+                 threshold_db: float = SILENCE_DB, record_fps=None, media_file: BinaryIO | None = None) -> dict:
     """Compose the check: two bands, each = its frames, its own ruler and
     its own waveform on that band's time axis, then (when there is a cut)
     the join as played, off the band grid under a rule and a heading.
@@ -778,7 +781,7 @@ def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, 
     at_cut = check_cut(kept, start, end) if kept else None
     if at_cut is None and cut is not None:
         at_cut = {"out": cut, "in": cut, "rec": None, "rec_out": None}
-    samples = _samples(source, start, end)
+    samples = _samples(source, start, end, media_file=media_file)
     spans = silent_spans(samples, start, threshold_db=threshold_db) if samples else []
 
     name = Path(source).name
@@ -817,7 +820,7 @@ def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, 
             t = b0 + (b1 - b0) * (2 * i + 1) / (2 * per)
             cx = to_x(t)
             fx = cx - fw // 2
-            pic = exact_frame(source, t, fps, fw, fh)
+            pic = exact_frame(source, t, fps, fw, fh, media_file=media_file)
             if pic is not None:
                 r.paste(pic, fx, y_f)
             else:
@@ -965,7 +968,7 @@ def visual_check(source: str, start: Fraction, end: Fraction, out_path: str, *, 
         for j, t in enumerate((before_t, after_t)):
             px = margin + j * (cap_w + JOIN_GAP)
             fx = px + (cap_w - JOIN_W) // 2
-            pic = exact_frame(source, t, fps, JOIN_W, JOIN_H)
+            pic = exact_frame(source, t, fps, JOIN_W, JOIN_H, media_file=media_file)
             if pic is not None:
                 r.paste(pic, fx, y)
             else:
@@ -1542,7 +1545,10 @@ def burn_in(graph, clean_path: str, out_path: str, height: int, fps) -> Optional
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
             "-c:a", "copy", "-frames:v", str(len(frames)), str(out_path)]
     try:
-        proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        with media_input.command(
+            args, generated=True, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        ) as (checked, options):
+            proc = subprocess.Popen(checked, **options)
         assert proc.stdin is not None
         for _k, strip in frames:
             proc.stdin.write(bytes(strip.px))
@@ -1569,9 +1575,9 @@ def burned_strips(path: str, width: int, height: int, lines: int = 2) -> list:
     if shutil.which("ffmpeg") is None:
         return []
     try:
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(path),
-                              "-vf", f"crop={w}:{h}:{safe_x}:{y}", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                              "pipe:1"], capture_output=True, timeout=600).stdout
+        out = media_input.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(path),
+                               "-vf", f"crop={w}:{h}:{safe_x}:{y}", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                               "pipe:1"], capture_output=True, timeout=600).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []
     size = w * h * 3

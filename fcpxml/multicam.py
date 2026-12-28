@@ -28,7 +28,7 @@ from pathlib import Path
 from statistics import median
 from typing import Optional
 
-from fcpxml import audio_sync
+from fcpxml import audio_sync, media_input
 from fcpxml.audio_sync import Sound, SyncError
 from fcpxml.media_clock import MediaClock, exact_rate, media_url
 from fcpxml.rational import fcp_frame_rate_name, format_seconds
@@ -539,9 +539,11 @@ def probe(path: str) -> dict:
     from fcpxml.media_clock import clock_from_probe
 
     try:
-        done = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+        done = media_input.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
                               capture_output=True, text=True, timeout=60)
         data = json.loads(done.stdout or "{}") if done.returncode == 0 else {}
+    except media_input.OutsideReadRootsError as exc:
+        raise MulticamError(str(exc)) from exc
     except (OSError, subprocess.TimeoutExpired, ValueError):
         data = {}
     streams = data.get("streams") or []

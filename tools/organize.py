@@ -232,15 +232,9 @@ def _derivable_text(media_path: str):
         if data is not None:
             transcript = data.get("text", "")
     if not transcript:
-        sidecar = _media._transcript_json_path(media_path)
-        if sidecar.is_file():
-            try:
-                with open(sidecar) as f:
-                    data = json.load(f)
-                if isinstance(data, dict):
-                    transcript = str(data.get("text", ""))
-            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-                pass
+        data = _media._read_sidecar_json(_media._transcript_json_path(media_path))
+        if data is not None:
+            transcript = str(data.get("text", ""))
     return captions, transcript
 
 

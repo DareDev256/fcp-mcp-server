@@ -179,16 +179,20 @@ async def handle_apply_template(arguments: dict) -> Sequence[TextContent]:
 async def handle_relink_media(arguments: dict) -> Sequence[TextContent]:
     srv = _common.tools.server_module()
     dry_run = arguments.get("dry_run", False)
+
+    def check_target(path: str) -> str:
+        return srv._resolve_read_path(path, "Relink target")
+
     if dry_run:
         filepath = srv._validate_filepath(arguments["filepath"], ('.fcpxml', '.fcpxmld'))
         modifier = srv.FCPXMLModifier(filepath)
         result = modifier.relink_media(
-            arguments["find"], arguments["replace"], dry_run=True
+            arguments["find"], arguments["replace"], dry_run=True, check_target=check_target,
         )
         footer = "Dry run — no file written."
     else:
         filepath, output_path, modifier = srv._setup_modifier(arguments, "_relinked")
-        result = modifier.relink_media(arguments["find"], arguments["replace"])
+        result = modifier.relink_media(arguments["find"], arguments["replace"], check_target=check_target)
         saved = modifier.save(output_path)
         footer = f"Saved to: {saved}"
 

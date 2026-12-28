@@ -80,7 +80,7 @@ changed under the model, and generation is quote-then-confirm under a
 per-call cap. 195 adversarial-input security tests, `defusedxml` everywhere,
 sandboxed writes, no private APIs, and a [disclosure channel](SECURITY.md).
 
-The counts are read from the 0.40.0 code: `len(server.TOOL_GROUPS)`, `len(server.TOOL_HANDLERS)` and `pytest tests/test_security.py --collect-only` (2026-12-09).
+The tool counts come from `len(server.TOOL_GROUPS)` and `len(server.TOOL_HANDLERS)`. The security test count comes from `python -m pytest tests/test_security.py --collect-only -q` on macOS arm64 with Python 3.12 and the dev extra installed.
 
 ## What you can ask
 
@@ -117,6 +117,11 @@ simulated editors only. Usage: [Learn from a finished cut](docs/TOOLS.md#learn-f
 words landed early, by 0.6 s ten minutes into a clip. They land on the frame now: run them again from the original if
 you used them at those rates. And a clip whose sound you detached in Final Cut Pro 13 was black and silent in previews
 and missing from exports; both halves are read now. Details in [CHANGELOG.md](CHANGELOG.md).
+
+## New in 0.53.1
+
+**Security release.** If you set `FCP_PROJECTS_DIRS`, upgrade: previews could read media outside those folders. Media a
+project keeps on another drive now needs that folder in the list. Details in [CHANGELOG.md](CHANGELOG.md).
 
 ## New in 0.53.0
 
@@ -356,7 +361,7 @@ it needs `mcp` 2.x.
 - **Python 3.10+** · **Final Cut Pro for Mac 10.4+** (FCPXML 1.8+; the iPad app has no FCPXML path) · **Claude Desktop** or any MCP client
 - **Dependencies** (auto-installed): `mcp` (1.21.1+, including 2.x), `defusedxml`
 - **ffmpeg** (optional) — needed for silence analysis (`detect_media_silence`, `remove_media_silence`), the preview pictures and `look`; `find_footage` reads lengths with its `ffprobe`
-- **`[scenes]` extra** (optional) — adds PySceneDetect for `scenes` detection that can see a cut between similar colours; without it the group falls back to ffmpeg's coarser scene filter and says so.
+- **`[scenes]` extra** (optional) — adds PySceneDetect for `scenes` detection when read roots are unset. Scene detection uses FFmpeg when read roots are set or PySceneDetect is unavailable for automatic detection.
 - **`[find]` extra** (optional, Apple Silicon) — adds `mlx-vlm` + `numpy` so `find` can caption shots offline; without it `find` answers from transcript and metadata and says vision is unavailable.
 - **`[intelligence]` extra** (optional) — adds librosa for `detect_beats`; everything else works without it. Install via `uvx --from "fcp-mcp-server[intelligence]" fcp-mcp-server` or `pip install "fcp-mcp-server[intelligence]"` (from source: `pip install -e '.[intelligence]'`).
 - See [Compatibility](#compatibility) for full version matrix
@@ -446,10 +451,11 @@ Found a vulnerability? Report it privately via the repo's **Security → Report 
 | **Output sandbox** | All generation, write, export, beat sync, subtitle, and reformat handlers enforce `_validate_output_path(anchor_dir=...)` — restricts writes to descendants of the source file's directory, blocking LLM-generated path escapes |
 | **Subprocess bounds** | `_ensure_video_asset()` bounds-checks duration (0 < d ≤ 3600s), fps (1–240), width/height (even, ≤ 7680×4320) before `subprocess.run()` — blocks `inf`/`NaN`, negative values, odd dimensions, string injection, and oversized resolutions that could hang or exhaust ffmpeg |
 | **Speed validation** | `handle_change_speed` validates speed is positive and ≤100 before any math — prevents ZeroDivisionError crash and nonsensical results |
-| **Sandbox roots** | Opt-in and **off by default** — an editor's projects live wherever the user keeps them. `FCP_PROJECTS_DIRS` (several roots, `PATH`-separated) turns on **read** confinement: `_validate_filepath` rejects any path that is neither inside a root as given nor resolves into one. `FCP_PROJECTS_DIR` is unchanged from 0.15.0 — it confines **listing only** and never restricts reads, so an existing install is unaffected by upgrading. Traversal still normalises before the check (`root/../etc` is judged as `/etc`), and the extension whitelist still runs on the *resolved* suffix, so `innocent.fcpxml → /etc/passwd` is rejected either way |
-| **Directory listing** | Confined to `FCP_PROJECTS_DIR` when set, plus any `FCP_PROJECTS_DIRS` roots — unchanged behaviour. `find_fcpxml_files` globs `*.fcpxml` / `*.fcpxmld` under the requested directory and every path that is subsequently opened goes back through `_validate_filepath`; with neither variable set, the caller may name any directory to list |
+| **Sandbox roots** | `FCP_PROJECTS_DIRS` is opt-in and accepts multiple roots separated like `PATH`. Confined decoding checks the actual file against those roots. Project-file validation accepts paths that are either inside a root as given or resolve into one, which supports Final Cut library links. It checks the extension on the resolved file |
+| **Directory listing and watching** | Project listing, footage discovery, and `watch_start` use the allowed folders from `FCP_PROJECTS_DIRS` when set. The legacy `FCP_PROJECTS_DIR` can restrict directory selection with read roots unset. With both unset, callers can name a directory subject to each tool's discovery rules |
+| **Confined media decoding** | With read roots set on macOS or Linux, the server passes seekable descriptors for checked media to FFmpeg and FFprobe, including media referenced by a project. The server can read back its own generated previews from its cache. Install **FFmpeg 6.1 or newer** with the `fd` protocol enabled in both binaries. Confined decoding accepts supported self-contained formats and refuses playlists. Scene detection uses only FFmpeg and accepts explicit thresholds greater than 0 and at most 1. Transcription and beat detection receive temporary WAVs decoded by confined FFmpeg |
 | **Resource caps** | The `list_projects` walk **stops** at `FCP_MAX_DISCOVERY_FILES` (10,000) rather than collecting and slicing, so pointing it at `/` cannot walk the filesystem; marker batches and imports stop at `FCP_MAX_BATCH_MARKERS` (10,000); inline transcript text stops at `FCP_MAX_TRANSCRIPT_CHARS` (1 MB), cut on a line boundary so a timestamp is never split. Every cap returns an explicit `⚠️ TRUNCATED` notice naming what was dropped — a partial result is never presented as a complete one |
-| **XML parsing** | `defusedxml` with explicit `forbid_entities/external=True` blocks XXE, billion laughs, entity expansion, remote DTD attacks at all 4 entry points (parser, writer, exporter, rough cut) — minidom pretty-print path also hardened via `defusedxml.minidom`. Ruff `S314`/`S320` rules enforce safe parsing in CI |
+| **XML parsing** | `defusedxml` with explicit `forbid_entities/external=True` blocks XXE, billion laughs, entity expansion, and remote DTD attacks in the parser, writer, exporter, and rough cut. Pretty-printing uses `defusedxml.minidom`. Ruff `S314` flags unsafe ElementTree parsing in CI |
 | **JSON depth limit** | Iterative BFS depth checker rejects payloads nested beyond 50 levels — immune to RecursionError even at ~1000 nesting |
 | **Symlink resolution** | `_validate_filepath` calls `Path.resolve()` *before* the extension whitelist runs, so a symlink named `innocent.fcpxml` that points at `/etc/passwd` is rejected on its resolved suffix — a symlink cannot smuggle a disallowed target past the file gate |
 | **Marker strings** | Sanitized via `_sanitize_xml_value()` — null bytes, control chars stripped before write |
@@ -458,7 +464,7 @@ Found a vulnerability? Report it privately via the repo's **Security → Report 
 | **Output suffixes** | Path separators and special characters stripped — no traversal via suffix injection |
 | **Marker types** | `completed` attribute strict-matched (`'0'`/`'1'` only) — rejects `"true"`, `"1 OR 1=1"`, whitespace-padded values |
 
-195 security-specific tests across `test_security.py` (`pytest tests/test_security.py --collect-only -q`) covering XXE, path traversal, `preview_render` output paths and ffmpeg URL outputs (GHSA-wcpc-pq5j-rgff), sandbox root confinement (single and multi-root), resource caps (discovery walk, marker batch, inline transcript), output path anchoring, input validation, subprocess bounds, minidom hardening, JSON depth limits, role sanitization, ffmpeg parameter bounds, symlink resolution, resource-URI decoding, `preview://` rejection paths, symlinked Final Cut library media, and write-handler sandbox enforcement. Ruff `S` (bandit) rules enforced in CI — `S314`/`S320` block unsafe XML parsing, `S105` catches hardcoded passwords, `S108` flags insecure temp paths. Security events (null bytes, sandbox escapes, unhandled exceptions) are logged via Python `logging` for audit trails.
+195 security-specific tests in `test_security.py` (`pytest tests/test_security.py --collect-only -q`) cover XXE, path traversal, `preview_render` output paths and ffmpeg URL outputs (GHSA-wcpc-pq5j-rgff), sandbox root confinement (single and multi-root), resource caps (discovery walk, marker batch, inline transcript), output path anchoring, input validation, subprocess bounds, minidom hardening, JSON depth limits, role sanitization, ffmpeg parameter bounds, symlink resolution, resource-URI decoding, `preview://` rejection paths, symlinked Final Cut library media, and write-handler sandbox enforcement. CI runs Ruff with `S314` for unsafe ElementTree parsing, `S105` for hardcoded passwords, and `S108` for insecure temporary paths. Test fixtures under `tests/` are exempt from these three rules. Security events (null bytes, sandbox escapes, unhandled exceptions) are logged via Python `logging` for audit trails.
 
 </details>
 
@@ -494,9 +500,10 @@ uv run --extra dev pytest tests/ -v    # or: python3 -m pytest tests/ -v
 ruff check . --exclude docs/           # lint, must pass before committing
 ```
 
-3,232 tests across 127 test files on 0.43.0 (`pytest tests/ --collect-only -q` and `ls tests/test_*.py`,
-2026-12-09). What they cover, and the mutation checks that prove each instrument can see the failure it
-guards: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md#testing).
+The repository has 142 test files (`find tests -maxdepth 1 -name 'test_*.py' | wc -l`).
+With the dev extra on macOS arm64 and Python 3.12, `python -m pytest tests/ --collect-only -q`
+collects 4,000+ tests. Some CI jobs run selected files with additional dependencies.
+See the testing guide for coverage and mutation checks. [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md#testing)
 
 <details>
 <summary>Why this exists</summary>

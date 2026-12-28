@@ -14,8 +14,9 @@ import shutil
 import subprocess
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, BinaryIO, Optional
 
+from fcpxml import media_input
 from fcpxml.filtergraph import (
     FPS,
     SourceInfo,
@@ -69,15 +70,15 @@ def cache_dir() -> Path:
     return directory
 
 
-def probe_duration(path: str) -> Optional[Fraction]:
+def probe_duration(path: str, *, generated: bool = False) -> Optional[Fraction]:
     """Actual duration of a media file, or None when it is unreadable."""
     if shutil.which("ffprobe") is None:
         return None
     try:
-        result = subprocess.run(
+        result = media_input.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
              "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
+            capture_output=True, text=True, generated=generated, timeout=PROBE_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -104,7 +105,7 @@ def _probe_rate(video: dict) -> Optional[Fraction]:
     return None
 
 
-def probe_source(path: str) -> Optional[SourceInfo]:
+def probe_source(path: str, *, media_file: BinaryIO | None = None) -> Optional[SourceInfo]:
     """What the file behind a clip really is: length, size, rate, still or not.
 
     The FCPXML's own claims are not enough to cut from. A still's asset says
@@ -115,13 +116,15 @@ def probe_source(path: str) -> Optional[SourceInfo]:
     if shutil.which("ffprobe") is None or not Path(path).is_file():
         return None
     try:
-        result = subprocess.run(
+        result = media_input.run(
             ["ffprobe", "-v", "error", "-show_entries",
              "format=format_name,duration:stream=codec_type,width,height,nb_frames,r_frame_rate,avg_frame_rate",
-             "-of", "json", str(path)],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
+             "-of", "json", "-i", str(path)],
+            media_file=media_file, capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
         )
         data = json.loads(result.stdout or "{}") if result.returncode == 0 else None
+    except media_input.OutsideReadRootsError:
+        raise
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
     if not data:
@@ -158,7 +161,7 @@ def stream_facts(path: str) -> Optional[dict]:
     if shutil.which("ffprobe") is None or not Path(path).is_file():
         return None
     try:
-        result = subprocess.run(
+        result = media_input.run(
             ["ffprobe", "-v", "error", "-show_entries",
              "format=duration,format_name:format_tags=timecode,time_reference"
              ":stream=codec_type,codec_tag_string,width,height,r_frame_rate,avg_frame_rate,sample_rate,channels"
@@ -189,15 +192,15 @@ def stream_facts(path: str) -> Optional[dict]:
     }
 
 
-def probe_audio_duration(path: str) -> Optional[Fraction]:
+def probe_audio_duration(path: str, *, generated: bool = False) -> Optional[Fraction]:
     """Length of the first audio stream of *path*, None when it has none."""
     if shutil.which("ffprobe") is None:
         return None
     try:
-        result = subprocess.run(
+        result = media_input.run(
             ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
              "stream=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
+            capture_output=True, text=True, generated=generated, timeout=PROBE_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -224,18 +227,20 @@ def _probes(timeline: Any) -> dict:
                 info = probe_source(path)
                 if info is not None:
                     seen[path] = info
+                elif media_input.read_roots():
+                    seen[path] = SourceInfo(has_video=False)
     return seen
 
 
-def _grey(source: str, at: Fraction, vf: str) -> Optional[bytes]:
+def _grey(source: str, at: Fraction, vf: str, *, generated: bool = False) -> Optional[bytes]:
     """A tiny grey thumbnail of one frame, as raw bytes (None if unreadable)."""
     try:
-        result = subprocess.run(
+        result = media_input.run(
             ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error",
              "-ss", f"{float(at):.6f}", "-i", str(source), "-frames:v", "1",
              "-vf", f"{vf},scale={_THUMB}:{_THUMB},format=gray",
              "-f", "rawvideo", "-"],
-            capture_output=True, timeout=PROBE_TIMEOUT_SECONDS,
+            capture_output=True, generated=generated, timeout=PROBE_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -280,7 +285,7 @@ def verify_lanes(graph, out_path: str, height: int) -> list:
             rows.append((label, None, "a higher lane covers it at the sampled frame"))
             continue
         at = Fraction(frame, FPS) + Fraction(1, 2 * FPS)
-        rendered = _grey(out_path, at, f"crop={right - left}:{bottom - top}:{left}:{top}")
+        rendered = _grey(out_path, at, f"crop={right - left}:{bottom - top}:{left}:{top}", generated=True)
         into = Fraction(frame - piece.start, FPS)
         source_at = Fraction(0) if piece.still else max(
             piece.read_in, piece.read_in + into - piece.hold_head
@@ -347,7 +352,10 @@ def render_proxy(
         # validate first; this is the backstop at the sink, checked before
         # anything else so it holds on a machine without ffmpeg too.
         raise ValueError(f"render_proxy needs an absolute local out_path, got {out_path!r}")
-    probes = _probes(timeline) if shutil.which("ffprobe") else {}
+    try:
+        probes = _probes(timeline) if shutil.which("ffprobe") else {}
+    except (media_input.OutsideReadRootsError, media_input.MediaToolError) as exc:
+        return _failure(compile_timeline(timeline), [], str(exc))
     graph = compile_timeline(timeline, probes)
     skipped = [s.label for s in graph.segments if s.missing]
 
@@ -379,23 +387,30 @@ def render_proxy(
         except ValueError as exc:
             return _failure(graph, skipped, str(exc))
         try:
-            result = subprocess.run(
+            result = media_input.run(
                 args, capture_output=True, text=True, timeout=RENDER_TIMEOUT_SECONDS
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except media_input.MediaToolError as exc:
+            return _failure(graph, skipped, str(exc))
+        except (OSError, subprocess.TimeoutExpired) as exc:
             logger.warning("ffmpeg proxy render failed for %s", out_path)
+            if media_input.read_roots() and isinstance(exc, OSError):
+                return _failure(graph, skipped, str(exc))
             return _failure(
                 graph, skipped,
                 f"ffmpeg did not finish within {RENDER_TIMEOUT_SECONDS}s.",
             )
         if result.returncode == 0:
             break
-        tail = (result.stderr or "").strip().splitlines()[-3:]
+        stderr = result.stderr or ""
+        if media_input.read_roots() and "Too many open files" in stderr:
+            return _failure(graph, skipped, "Too many open files for confined FFmpeg inputs. Raise ulimit -n.")
+        tail = stderr.strip().splitlines()[-3:]
         errors.append(" / ".join(tail))
     if result is None or result.returncode != 0:
         return _failure(graph, skipped, "ffmpeg failed: " + (errors[0] if errors else "no output"))
 
-    duration = probe_duration(out_path)
+    duration = probe_duration(out_path, generated=True) if media_input.read_roots() else probe_duration(out_path)
     if duration is None:
         # ffmpeg exited 0 and wrote a container nothing can measure. That is
         # not a preview, and must not open the review gate as one.
@@ -409,7 +424,7 @@ def render_proxy(
     substitutions = list(graph.substitutions)
     heard = True
     if graph.audio:
-        audio_length = probe_audio_duration(out_path)
+        audio_length = probe_audio_duration(out_path, generated=True)
         heard = audio_length is not None and abs(audio_length - graph.total) <= DURATION_TOLERANCE
         if not heard:
             substitutions.append(
@@ -427,7 +442,7 @@ def render_proxy(
         if burn_error:
             burned = None
     poster = str(Path(out_path).with_name(Path(out_path).stem + "_poster.png"))
-    poster = render_frame(burned or out_path, graph.total / 2, poster)
+    poster = render_frame(burned or out_path, graph.total / 2, poster, generated=True)
     canvas = canvas_size(graph, height)
     return {
         "path": out_path,
@@ -471,7 +486,7 @@ def frame_scale_filter(max_short_side: int) -> str:
 
 def render_frame(
     source: str, at: Fraction, out_path: str, *, max_short_side: Optional[int] = None,
-    quality: Optional[int] = None,
+    quality: Optional[int] = None, media_file: BinaryIO | None = None, generated: bool = False,
 ) -> Optional[str]:
     """Extract a single frame from *source* at *at* seconds.
 
@@ -484,16 +499,16 @@ def render_frame(
     """
     if shutil.which("ffmpeg") is None or not Path(source).is_file():
         return None
-    args = ["ffmpeg", "-hide_banner", "-nostdin", "-y",
-            "-ss", str(float(at)), "-i", str(source)]
-    if max_short_side is not None:
-        args += ["-vf", frame_scale_filter(max_short_side)]
-    if quality is not None:
-        args += ["-q:v", str(int(quality))]
-    args += ["-frames:v", "1", str(out_path)]
     try:
-        result = subprocess.run(
-            args, capture_output=True, timeout=PROBE_TIMEOUT_SECONDS,
+        args = ["ffmpeg", "-hide_banner", "-nostdin", "-y",
+                *media_input.frame_input_args(source, float(at))]
+        if max_short_side is not None:
+            args += ["-vf", frame_scale_filter(max_short_side)]
+        if quality is not None:
+            args += ["-q:v", str(int(quality))]
+        args += ["-frames:v", "1", str(out_path)]
+        result = media_input.run(
+            args, media_file=media_file, generated=generated, capture_output=True, timeout=PROBE_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

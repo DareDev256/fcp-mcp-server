@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import tools
-from fcpxml import dtd, gen, interactive, journal, render, timeline_app
+from fcpxml import dtd, gen, interactive, journal, media_input, render, timeline_app
 from fcpxml.media_intel import media_src_to_path
 from fcpxml.words import plural
 from fcpxml.writer import FCPXMLModifier
@@ -200,7 +200,7 @@ async def _run(args: dict, target_of: Callable[[dict, dict], Target], prompt_def
             raise gen.ProviderError(f"{adapter.label} returned an empty file")
         Path(media_target).write_bytes(data)
 
-        probe = gen.probe_media(media_target)
+        probe = media_input.probe_video(media_target)
         if probe is None:
             return text_result(gen.redact(
                 f"Generated media written to {media_target} but ffprobe could not read it "

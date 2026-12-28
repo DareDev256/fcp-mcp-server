@@ -10,6 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from fcpxml import index as _index
+from fcpxml import media_input
 from fcpxml import progress as _progress
 from fcpxml.media_intel import file_in_point, media_src_to_path
 from fcpxml.scenes import BACKENDS, backends_available, detect_scenes
@@ -27,7 +28,7 @@ _INSTALL = (
 
 def scenes_cached(media_path: str, backend: str, threshold, min_scene_len: float):
     """``detect_scenes`` through the index. Same answer with the index off."""
-    kind = f"scene@{backend}/{threshold}/{min_scene_len}"
+    kind = f"scene@{'confined-ffmpeg' if media_input.read_roots() else backend}/{threshold}/{min_scene_len}"
     ix = _index.Index.open()
     if ix is None:
         return detect_scenes(media_path, backend=backend, threshold=threshold, min_scene_len=min_scene_len)
@@ -80,6 +81,7 @@ async def _cuts_per_clip(tl, args: dict, details: dict | None = None):
     skipped: list[tuple[str, str]] = []
     clips = tl.media_clips()
     prog = _progress.start(total=len(clips))
+    srv = _common.tools.server_module()
     for clip in clips:
         await prog.step(f"scenes: {clip.name}")
         if clip_filter and clip.name != clip_filter:
@@ -89,6 +91,12 @@ async def _cuts_per_clip(tl, args: dict, details: dict | None = None):
             skipped.append((clip.name, "media file missing"))
             continue
         if media_path not in cache:
+            if media_input.read_roots():
+                try:
+                    srv._resolve_read_path(media_path, "Media source")
+                except ValueError as exc:
+                    skipped.append((clip.name, str(exc)))
+                    continue
             if len(cache) >= MAX_SCENE_MEDIA:
                 skipped.append((clip.name, f"probe cap reached ({plural(MAX_SCENE_MEDIA, 'media file')})"))
                 continue
@@ -124,7 +132,9 @@ def _report_header(title: str, found, skipped) -> str:
         out += "\n## Skipped Clips\n" + srv._markdown_table(
             ["Clip", "Reason"], [[n, r] for n, r in skipped]
         ) + "\n"
-    if backends == ["ffmpeg"]:
+    if media_input.read_roots():
+        out += "\nRead roots are set, so scene detection uses only the confined FFmpeg backend.\n"
+    elif backends == ["ffmpeg"]:
         out += _INSTALL
     return out
 

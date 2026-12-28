@@ -21,11 +21,13 @@ import base64
 import json
 import re
 import subprocess
+from contextlib import nullcontext
 from fractions import Fraction
 from pathlib import Path
+from typing import BinaryIO
 
 import tools
-from fcpxml import filtergraph, journal, proofs, render
+from fcpxml import filtergraph, journal, media_input, proofs, render
 from fcpxml import raster as rs
 from fcpxml.words import plural
 from tools._common import parse_project, text_result
@@ -267,23 +269,39 @@ async def handle_preview_sheet(args: dict):
     return _with_images("\n".join(lines), sheet["rasters"][:IMAGE_BLOCKS_MAX])
 
 
-def _source_fps(source: str) -> Fraction:
-    info = render.probe_source(source)
+def _source_fps(source: str, media_file: BinaryIO | None) -> Fraction:
+    info = render.probe_source(source, media_file=media_file)
+    if media_file is not None and info is None:
+        raise ValueError(
+            f"Cannot preview {source} with FCP_PROJECTS_DIRS set. "
+            "Use a self-contained media file and FFmpeg 6.1 or newer with fd protocol support."
+        )
     return info.fps if info and info.fps else Fraction(24)
+
+
+def _open_preview_input(source: str, confined: bool):
+    if not confined:
+        return nullcontext()
+    return media_input.open_input(source, tools.server_module().READ_ROOTS)
 
 
 async def handle_preview_frame(args: dict):
     source, at = args.get("source"), args.get("at")
     if not source or at is None:
         return text_result("preview_frame requires 'source' and 'at' (seconds).")
+    srv = tools.server_module()
+    confined = bool(srv.READ_ROOTS)
+    if confined:
+        source = srv._validate_media_src(source)
     try:
         position = _seconds(at, "at")
-    except ValueError as exc:
+        target = str(render.cache_dir() / "frame.png")
+        with _open_preview_input(source, confined) as media_file:
+            fps = _source_fps(source, media_file)
+            written = render.render_frame(source, proofs.frame_seek(position, fps), target, media_file=media_file)
+    except (ValueError, OSError, media_input.MediaToolError) as exc:
         return text_result(str(exc))
 
-    target = str(render.cache_dir() / "frame.png")
-    fps = _source_fps(source)
-    written = render.render_frame(source, proofs.frame_seek(position, fps), target)
     if not written:
         return text_result(
             f"No frame extracted from {source}. Check the file exists and that "
@@ -307,6 +325,10 @@ async def handle_preview_check(args: dict):
         return text_result(
             "preview_check requires 'source', 'start' and 'end' (seconds)."
         )
+    srv = tools.server_module()
+    confined = bool(srv.READ_ROOTS)
+    if confined:
+        source = srv._validate_media_src(source)
     target = str(render.cache_dir() / "check.png")
     kept = None
     record_fps = None
@@ -319,12 +341,13 @@ async def handle_preview_check(args: dict):
     try:
         start, end = _seconds(start, "start"), _seconds(end, "end")
         cut = _seconds(args["cut"], "cut") if args.get("cut") is not None else None
-        fps = _source_fps(source)
-        result = proofs.visual_check(
-            source, start, end, target, cut=cut, frames=int(args.get("frames", proofs.CHECK_FRAMES)),
-            fps=fps, kept=kept, record_fps=record_fps,
-        )
-    except (ValueError, TypeError) as exc:
+        with _open_preview_input(source, confined) as media_file:
+            fps = _source_fps(source, media_file)
+            result = proofs.visual_check(
+                source, start, end, target, cut=cut, frames=int(args.get("frames", proofs.CHECK_FRAMES)),
+                fps=fps, kept=kept, record_fps=record_fps, media_file=media_file,
+            )
+    except (ValueError, TypeError, OSError, media_input.MediaToolError) as exc:
         return text_result(str(exc))
     if not result.get("path"):
         return text_result(
